@@ -64,4 +64,11 @@ test('Postgres preserves and deduplicates history across old-worker imports and 
   const functionInfo = (await db.query("select prosecdef, proconfig from pg_proc where proname='preserve_globe_payment_history'")).rows[0];
   assert.equal(functionInfo.prosecdef, false);
   assert.ok(functionInfo.proconfig.some(v => v.startsWith('search_path=')));
+  // Hosted projects can apply explicit role grants through default privileges.
+  await db.exec('create role anon; create role authenticated; grant execute on function public.preserve_globe_payment_history() to anon, authenticated;');
+  await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261128204528_restrict_globe_history_function.sql'), 'utf8'));
+  const grants = (await db.query("select has_function_privilege('anon', 'public.preserve_globe_payment_history()', 'EXECUTE') as anon, has_function_privilege('authenticated', 'public.preserve_globe_payment_history()', 'EXECUTE') as authenticated")).rows[0];
+  assert.deepEqual(grants, { anon: false, authenticated: false });
+  await db.exec("grant select, update on orders to authenticated; set role authenticated; update orders set raw='{\"live\":{\"lines\":3}}'; reset role;");
+  assert.deepEqual((await db.query('select raw from orders')).rows[0].raw.globe.events, row.globe.events);
 });
