@@ -7,7 +7,8 @@
 import { replayEvents } from "@/lib/live/replay-events";
 import { createRevenueMilestoneTracker, revenueMilestoneScope } from "@/lib/revenue-milestones";
 import { createRevenueStage } from "@/components/celebrations/revenue-stage";
-import { createPaidUpsellTracker } from "@/lib/live/paid-upsell";
+import { REVENUE_SOUND_EVENT } from "@/components/celebrations/revenue-audio";
+import { createPaidUpsellTracker, hasPaidUpsell } from "@/lib/live/paid-upsell";
 import { liveSalesTotals, globeRevenueParts } from "@/lib/live/sales";
 import { createGlobe } from "./scene";
 import { Odometer, tween } from "./odometer";
@@ -15,6 +16,7 @@ import { drawPace, totalAt } from "./pace";
 import { Sound } from "./sound";
 import { MARKUP } from "./markup";
 import { STYLES } from "./styles";
+import { shopifyBadge, markPaidUpsell } from "./order-badges";
 import { protectGlobeFigures } from "./privacy";
 import { privateGlobe } from "@/lib/appearance";
 import { paintAdSpend } from "./ad-spend";
@@ -57,7 +59,7 @@ const dayLong = (ymd, ref) => {
   catch { return `${dayShort(ymd)}/${ymd.slice(0, 4)}`; }
 };
 const weekday = (ymd) => { try { return new Intl.DateTimeFormat("pt-PT", { timeZone: "UTC", weekday: "short" }).format(noon(ymd)).replace(".", ""); } catch { return ""; } };
-const stubGlobe = { paidUpsell() {}, strike: () => sleep(500), setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, destroy() {}, software: false };
+const stubGlobe = { strike: () => sleep(500), setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, destroy() {}, software: false };
 
 /**
  * @param {HTMLElement} host element that receives the shadow root
@@ -127,7 +129,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     return [la + ((h % 1000) / 1000 - 0.5) * 1.5, lo + (((h >>> 10) % 1000) / 1000 - 0.5) * 2.4];
   }
 
-  const sound = new Sound();
+  const numbersHidden = () => privateGlobe() || wrap.classList.contains("nofig");
+  const sound = new Sound(numbersHidden);
   const odo = new Odometer($("#odo"));
   let globe = stubGlobe;
   let milestoneStorage;
@@ -136,10 +139,9 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   let replayMilestones = createRevenueMilestoneTracker();
   let milestoneView = "", previousRevenue = null;
   const revenueStage = createRevenueStage(wrap, {
-    privateNumbers: () => privateGlobe() || wrap.classList.contains("nofig"),
+    privateNumbers: numbersHidden,
     onStart: (milestone, color) => {
       if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.celebrate(color);
-      sound.fanfare(milestone.energy);
     },
   });
   cleanups.push(() => revenueStage.destroy());
@@ -282,12 +284,10 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     const li = el("li", "row" + (fresh ? " fresh" : ""));
     li.dataset.id = o.id;
     li.style.setProperty("--c", st.color);
-    const badge = el("span", "badge");
-    badge.append(el("span", "sn", st.name.trim()[0]?.toUpperCase() || "•"));
+    const badge = shopifyBadge();
     const l1 = el("div", "l1");
     l1.append(el("b", "num", shortNum(o)));
     if (test) l1.append(el("span", "tag", "ENSAIO"));
-    if (upsell) l1.append(el("span", "tag", "UPSELL"));
     l1.append(flagImg(o.cc), el("span", "where", o.city || country(o.cc)));
     const a = el("span", "ago", ago(viewNow() - o.ts));
     a.dataset.ts = o.ts;
@@ -296,6 +296,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     l2.append(o.title ? document.createTextNode(o.title + (o.more ? ` +${o.more}` : "")) : el("span", "sn", st.name));
     if (o.cur && o.cur !== cur) l2.append(" · ", el("span", "fig", money2(o.total, o.cur)));
     li.append(badge, l1, l2, el("span", "amt", money0(o.amount)));
+    if (upsell || hasPaidUpsell(o, S.upsells.values(), S.mode === "replay" ? S.vnow ?? -Infinity : Infinity)) markPaidUpsell(li);
     return li;
   }
   function renderList() {
@@ -410,7 +411,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       S.passed !== key && c.prevTotal > 0 && previousRevenue <= c.prevTotal && c.rev > c.prevTotal) {
       S.passed = key;
       banner("ONTEM JÁ FICOU PARA TRÁS", "Mais um dia a crescer");
-      globe.celebrate("#ffd27a"); sound.fanfare();
+      globe.celebrate("#ffd27a"); sound.whoosh(.8);
     }
     previousRevenue = c.rev;
   }
@@ -444,8 +445,10 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   }
   function showUpsell(order) {
     if (document.hidden || !inFilter(order)) return;
-    const [lat, lng] = geo(order);
-    globe.paidUpsell({ lat, lng });
+    // The same quiet badge in live and replay, without a second sale or map animation.
+    const row = rowOf(order.id);
+    if (row) markPaidUpsell(row);
+    else addRow(order, { upsell: true });
   }
   function rememberUpsells(order, show = false) {
     let added = false;
@@ -458,15 +461,19 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     }
     return added;
   }
-  /** Update the same row immediately; a paid addition gets a small map icon. */
+  /** Update the same row immediately; a paid addition gets a quiet green badge. */
   function revalue(old, next) {
     const confirmed = rememberUpsells(next, true);
     const event = paidUpsells.observe(next, S.mode === "live");
     if (next.upsells) event.upsell = confirmed;
     if (!event.accepted) return;
+    if (event.upsell && !next.upsells) {
+      const id = `local:${next.id}:${next.revision || now()}`;
+      S.upsells.set(id, { id, ts: now(), order: { ...next } });
+    }
     Object.assign(old, next);
     if (S.shown.has(old.id)) {
-      rowOf(old.id)?.replaceWith(rowEl(old, { fresh: event.upsell, upsell: event.upsell }));
+      rowOf(old.id)?.replaceWith(rowEl(old, { upsell: event.upsell }));
       globe.addMarker(markerOf(old));
       refresh();
     }
@@ -718,9 +725,9 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   // ---------------------------------------------------------------- buttons and keys
   function paintSound() {
     const b = $("#btn-sound");
-    b.classList.toggle("active", sound.on);
+    b.classList.toggle("active", sound.on && !numbersHidden());
     b.classList.toggle("waiting", sound.waiting);
-    b.title = !sound.on ? "Som desligado (S)" : sound.waiting ? "Som ligado: clica uma vez na página para o browser deixar tocar" : "Som ligado (S)";
+    b.title = numbersHidden() ? "Som silenciado no modo oculto" : !sound.on ? "Som desligado (S)" : sound.waiting ? "Som ligado: clica uma vez na página para o browser deixar tocar" : "Som ligado (S)";
   }
   function toggleSound() { sound.toggle(); setTimeout(paintSound, 150); }
   // The eye. "stores" blurs the store names (how the page opens), "all" blurs the revenue and every
@@ -732,6 +739,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     wrap.classList.toggle("names", privacy === "none");
     wrap.classList.toggle("nofig", privacy === "all");
     revenueStage.privacy();
+    sound.refreshPrivacy(); paintSound();
     paintSpend();
     b.classList.toggle("active", privacy === "none");
     b.classList.toggle("all", privacy === "all");
@@ -809,7 +817,10 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     // "revflow.globe.names" is the choice from before the eye had a third state.
     privacy = PRIVACY.includes(saved) ? saved : localStorage.getItem("revflow.globe.names") === "1" ? "none" : "stores";
   } catch { /* storage is blocked: open as usual */ }
-  cleanups.push(protectGlobeFigures(root, () => refresh({ instant: true })));
+  cleanups.push(protectGlobeFigures(root, () => {
+    revenueStage.privacy(); sound.refreshPrivacy(); paintSound();
+    refresh({ instant: true });
+  }));
   if (loadSales) {
     const stop = new AbortController(); let busy = false;
     const readSales = async () => {
@@ -846,6 +857,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     void readPacing();
   }
   paintSound(); paintNames(); setLive(); paintClock();
+  on(window, REVENUE_SOUND_EVENT, paintSound);
+  on(window, "storage", paintSound);
   const armSound = () => { if (sound.on && sound.waiting) { sound.arm(); setTimeout(paintSound, 200); } };
   on(window, "pointerdown", armSound, { passive: true });
   on(window, "keydown", (e) => {

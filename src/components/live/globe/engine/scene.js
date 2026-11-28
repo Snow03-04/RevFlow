@@ -354,21 +354,6 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
     });
   }
 
-  /** A paid post-purchase addition: no second order, amount or comet. */
-  function paidUpsell({ lat, lng }) {
-    const el = document.createElement("div");
-    el.className = "upsell-coin";
-    el.setAttribute("role", "img");
-    el.setAttribute("aria-label", "Upsell pago");
-    el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="3"/><path d="M6 10v4m12-4v4"/></svg>';
-    fx.append(el);
-    // Bound short-lived DOM effects even when several payments land together.
-    const coins = labels.filter((l) => l.coin);
-    if (coins.length >= 6) { const oldest = coins[0]; oldest.el.remove(); labels.splice(labels.indexOf(oldest), 1); }
-    labels.push({ el, dir: ll2v(lat, lng, 1), t0: U.uTime.value, life: 4, coin: true });
-    view.focus = { lat, lng }; view.focusUntil = U.uTime.value + 4;
-  }
-
   function onImpact(c) {
     const now = U.uTime.value, col = rgb(c.m.color);
     const s = impactSlot++ % MAX_IMPACTS;
@@ -540,7 +525,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
       const facing = A.copy(P).normalize().dot(B.copy(camera.position).sub(P).normalize());
       P.project(camera);
       const x = (P.x * 0.5 + 0.5) * vw, y = (-P.y * 0.5 + 0.5) * vh;
-      const rise = l.coin ? 12 + Math.min(age, 3) * 7 : 26 + (1 - Math.exp(-age * 1.6)) * 46;
+      const rise = 26 + (1 - Math.exp(-age * 1.6)) * 46;
       const inK = Math.min(1, age / 0.28), outK = Math.min(1, (l.life - age) / 0.7);
       const sc = 0.6 + 0.4 * (1 - Math.pow(1 - inK, 3)) + 0.18 * Math.sin(Math.min(1, age / 0.5) * Math.PI);
       l.el.style.transform = `translate(${x.toFixed(1)}px, ${(y - rise).toFixed(1)}px) translate(-50%, -100%) scale(${sc.toFixed(3)})`;
@@ -568,7 +553,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
   requestAnimationFrame(frame);
 
   return {
-    strike, paidUpsell, setMarkers, addMarker, removeMarker, setHeat, celebrate,
+    strike, setMarkers, addMarker, removeMarker, setHeat, celebrate,
     setHome(lat, lng) { view.homeLat = lat; view.homeLng = lng; },
     pause(v = true) { clock.paused = v; clock.last = performance.now(); },
     advance(sec) { for (let left = sec; left > 1e-6; left -= 1 / 60) step(Math.min(1 / 60, left)); },

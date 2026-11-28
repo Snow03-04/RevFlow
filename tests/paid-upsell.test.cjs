@@ -1,9 +1,21 @@
 require("../scripts/register-ts.cjs");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createPaidUpsellTracker } = require("../src/lib/live/paid-upsell.ts");
+const { createPaidUpsellTracker, hasPaidUpsell } = require("../src/lib/live/paid-upsell.ts");
 const order = (changes = {}) => ({ id: "store:1", store: "store", cur: "RON", total: 200, amount: 40,
   paid: true, units: 2, more: 1, revision: 1000, ...changes });
+
+test("the paid badge survives redraws and appears only when replay reaches the payment", () => {
+  const paid = order({ upsells: [["payment-1", 2000]] });
+  assert.equal(hasPaidUpsell(paid, []), true);
+  assert.equal(hasPaidUpsell(paid, [], 1999), false);
+  assert.equal(hasPaidUpsell(paid, [], 2000), true);
+  const history = new Map([["payment-1", { id: "payment-1", ts: 2000, order: paid }]]);
+  assert.equal(hasPaidUpsell(order(), history.values()), true, "the day snapshot can carry history separately");
+  assert.equal(hasPaidUpsell(order(), history.values(), 1999), false);
+  assert.equal(hasPaidUpsell(order({ id: "another-order" }), history.values()), false);
+  assert.equal(hasPaidUpsell({ ...paid, test: true }, history.values()), false);
+});
 
 test("a paid addition celebrates once, even when both paid and updated deliveries arrive", () => {
   const tracker = createPaidUpsellTracker();

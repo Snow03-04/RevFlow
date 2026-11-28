@@ -1,4 +1,5 @@
 import type { RevenueMilestone } from "@/lib/revenue-milestones";
+import { createRevenueAudio, revenueCelebrationDuration } from "./revenue-audio";
 
 const CSS = `
 .rf-celebration{position:fixed;inset:0;z-index:90;pointer-events:none;isolation:isolate;overflow:hidden;color:#fff;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
@@ -9,18 +10,26 @@ const CSS = `
 .rf-celebration-kicker{font-size:10px;letter-spacing:.36em;font-weight:650;text-transform:uppercase;color:var(--rf-color);display:flex;align-items:center;gap:16px}
 .rf-celebration-kicker:before,.rf-celebration-kicker:after{content:"";display:block;width:clamp(18px,5vw,66px);height:1px;background:linear-gradient(90deg,transparent,var(--rf-color))}
 .rf-celebration-kicker:after{transform:rotate(180deg)}
-.rf-celebration-value{display:flex;align-items:baseline;gap:.14em;max-width:100%;font-size:clamp(58px,12vw,180px);font-weight:650;line-height:1.12;letter-spacing:-.065em;font-variant-numeric:tabular-nums;background:linear-gradient(115deg,#fff 20%,var(--rf-color) 55%,#fff 85%);background-clip:text;-webkit-background-clip:text;color:transparent;filter:drop-shadow(0 0 25px var(--rf-glow));white-space:nowrap}
-.rf-celebration-value small{font-size:.36em;letter-spacing:-.03em;font-weight:450}
+.rf-celebration-value{display:flex;align-items:baseline;gap:.1em;max-width:100%;font-size:min(var(--rf-number-width,22vw),360px,42vh);font-weight:900;line-height:1.08;letter-spacing:-.045em;font-variant-numeric:tabular-nums;background:linear-gradient(115deg,var(--rf-color) 12%,var(--rf-highlight) 30%,var(--rf-color) 47%,var(--rf-highlight) 61%,var(--rf-color) 82%);background-size:220% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-stroke:clamp(.8px,.012em,3.6px) var(--rf-color);text-shadow:none;filter:drop-shadow(0 0 5px #ffffffb3) drop-shadow(0 0 22px var(--rf-glow)) drop-shadow(0 0 64px var(--rf-glow));white-space:nowrap;animation:rf-value-glow 3.2s ease-in-out 5,rf-value-shine 3.8s ease-in-out 4}
+.rf-celebration-value small{font-size:.28em;letter-spacing:-.03em;font-weight:600;-webkit-text-stroke:0}
 .rf-celebration-copy p{margin:0;font-size:12px;font-weight:450;letter-spacing:.13em;color:#dbe4f0}
-.rf-celebration.private .rf-celebration-value{font-size:clamp(36px,7vw,92px);letter-spacing:-.04em}
+.rf-celebration-sound{position:absolute;bottom:max(28px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);pointer-events:auto;display:flex;gap:8px;align-items:center;border:1px solid #ffffff18;border-radius:999px;background:#07101ad9;color:#cbd9e8;padding:8px 13px;font:500 10px Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.06em;cursor:pointer;animation:rf-soft var(--rf-duration) both}
+.rf-celebration-sound:hover{border-color:#ffffff40;color:#fff}.rf-celebration-sound:focus-visible{outline:2px solid var(--rf-color);outline-offset:4px}
+.rf-celebration-sound[hidden]{display:none}
+.rf-celebration.private .rf-celebration-value{font-size:clamp(36px,7vw,92px);font-weight:650;letter-spacing:-.04em;-webkit-text-stroke:0;animation:none;filter:none}
 .rf-celebration.reduced .rf-celebration-copy,.rf-celebration.reduced .rf-celebration-shade{animation:rf-soft var(--rf-duration) both}
-@keyframes rf-arrive{0%,7%{opacity:0;transform:translateY(12px) scale(.88);filter:blur(14px)}19%,73%{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}100%{opacity:0;transform:translateY(-10px) scale(1.025);filter:blur(5px)}}
-@keyframes rf-veil{0%,100%{opacity:0}18%,73%{opacity:1}}
-@keyframes rf-soft{0%,100%{opacity:0}15%,75%{opacity:1}}
+.rf-celebration.reduced .rf-celebration-value{animation:none}
+@keyframes rf-value-glow{0%,100%{filter:drop-shadow(0 0 5px #ffffffb3) drop-shadow(0 0 22px var(--rf-glow)) drop-shadow(0 0 64px var(--rf-glow))}50%{filter:drop-shadow(0 0 8px #ffffffcc) drop-shadow(0 0 32px var(--rf-glow)) drop-shadow(0 0 90px var(--rf-glow))}}
+@keyframes rf-value-shine{0%,100%{background-position:100% 50%}50%{background-position:0% 50%}}
+@keyframes rf-arrive{0%,2%{opacity:0;transform:translateY(12px) scale(.94);filter:blur(12px)}12%,84%{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}100%{opacity:0;transform:translateY(-6px) scale(1.015);filter:blur(5px)}}
+@keyframes rf-veil{0%,100%{opacity:0}12%,84%{opacity:1}}
+@keyframes rf-soft{0%,100%{opacity:0}12%,84%{opacity:1}}
 @media(max-width:600px){.rf-celebration-copy{gap:12px}.rf-celebration-kicker{font-size:9px;letter-spacing:.24em}.rf-celebration-copy p{font-size:10px;letter-spacing:.08em}}
-@media(prefers-reduced-motion:reduce){.rf-celebration-copy,.rf-celebration-shade{animation-name:rf-soft}}
+@media(prefers-reduced-motion:reduce){.rf-celebration-copy,.rf-celebration-shade{animation-name:rf-soft}.rf-celebration-value{animation:none}}
 `;
-const PALETTES = ["#a9dfff", "#79d8ff", "#b5c3ff", "#cdb6ff", "#f7d69b", "#f9c9d7", "#e8d9ab", "#a5f3e3", "#d8bdff", "#ffe3a3"];
+// One progressively warmer tone for every thousand. Use the amount, not the effect's
+// energy: the smaller celebrations after 10k must stay gold as revenue keeps growing.
+const GOLD_STEPS = ["#ffffff", "#fff9ed", "#fff2d8", "#ffebc3", "#ffe3a8", "#ffdc8e", "#ffd475", "#ffcc5c", "#ffc444", "#ffbd2e"];
 type Moment = { milestone: RevenueMilestone; currency: string; caption: string };
 
 /** A finite, local-only overlay shared by the dashboard and the globe's shadow root. */
@@ -39,7 +48,16 @@ export function createRevenueStage(parent: HTMLElement, options: {
   const kicker = document.createElement("span"); kicker.className = "rf-celebration-kicker"; kicker.textContent = "REVFLOW · MARCO DO DIA";
   const value = document.createElement("strong"); value.className = "rf-celebration-value";
   const subtitle = document.createElement("p");
-  copy.append(kicker, value, subtitle); layer.append(style, shade, canvas, copy); parent.append(layer);
+  const soundButton = document.createElement("button"); soundButton.className = "rf-celebration-sound"; soundButton.type = "button";
+  const paintSound = (enabled: boolean) => {
+    soundButton.hidden = options.privateNumbers();
+    soundButton.textContent = enabled ? "Som ligado" : "Som desligado";
+    soundButton.setAttribute("aria-label", enabled ? "Desligar som das celebrações" : "Ligar som das celebrações");
+    soundButton.setAttribute("aria-pressed", String(enabled));
+  };
+  const audio = createRevenueAudio(paintSound, options.privateNumbers); paintSound(audio.enabled);
+  soundButton.onclick = () => { if (!options.privateNumbers()) audio.toggle(); };
+  copy.append(kicker, value, subtitle); layer.append(style, shade, canvas, copy, soundButton); parent.append(layer);
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let active: Moment | null = null, queue: Moment[] = [], frame = 0, timer = 0, disposed = false, textKey = "";
   const ctx = canvas.getContext("2d");
@@ -47,6 +65,8 @@ export function createRevenueStage(parent: HTMLElement, options: {
   function privacy() {
     if (!active) return;
     const hidden = options.privateNumbers();
+    soundButton.hidden = hidden;
+    if (hidden) audio.stop();
     const key = `${hidden}:${active.milestone.amount}:${active.currency}`;
     if (key === textKey) return;
     textKey = key;
@@ -57,12 +77,15 @@ export function createRevenueStage(parent: HTMLElement, options: {
     const number = document.createElement("span"), symbol = document.createElement("small");
     number.textContent = parts.filter(part => part.type !== "currency").map(part => part.value).join("").trim();
     symbol.textContent = parts.find(part => part.type === "currency")?.value || active.currency;
+    const units = Array.from(number.textContent).reduce((sum, char) => sum + (/\d/.test(char) ? 1 : .4), 1.4);
+    value.style.setProperty("--rf-number-width", `${Math.min(28, 150 / units).toFixed(2)}vw`);
     if (parts[0]?.type === "currency") value.append(symbol, number);
     else value.append(number, symbol);
     subtitle.textContent = active.caption;
   }
   function clear() {
     cancelAnimationFrame(frame); clearTimeout(timer); frame = timer = 0;
+    audio.stop();
     active = null; textKey = ""; layer.hidden = true; value.replaceChildren(); subtitle.textContent = "";
     ctx?.clearRect(0, 0, canvas.width, canvas.height);
     canvas.width = canvas.height = 0; // Release the pixel buffer while the celebration is idle.
@@ -74,18 +97,22 @@ export function createRevenueStage(parent: HTMLElement, options: {
     active = queue.shift()!;
     const { milestone } = active;
     const energy = milestone.energy;
-    const color = PALETTES[Math.min(9, Math.max(0, Math.ceil(energy) - 1))];
-    const duration = reduced.matches ? 2400 : milestone.major ? 3500 + energy * 220 : 3300;
+    const goldStep = Math.min(9, Math.max(0, Math.floor(milestone.amount / 1000) - 1));
+    const color = GOLD_STEPS[goldStep];
+    const highlight = `#ff${Math.round(255 - goldStep / 9 * 15).toString(16)}${Math.round(255 - goldStep / 9 * 65).toString(16)}`;
+    const duration = revenueCelebrationDuration(milestone, reduced.matches);
     layer.style.setProperty("--rf-color", color);
-    layer.style.setProperty("--rf-glow", `${color}45`);
+    layer.style.setProperty("--rf-highlight", highlight);
+    layer.style.setProperty("--rf-glow", `${color}b3`);
     layer.style.setProperty("--rf-duration", `${duration}ms`);
     layer.classList.toggle("reduced", reduced.matches);
     // Restart the finite CSS animation when consecutive milestones are queued.
-    copy.style.animation = shade.style.animation = "none";
+    copy.style.animation = shade.style.animation = soundButton.style.animation = value.style.animation = "none";
     layer.hidden = false; void layer.offsetWidth;
-    copy.style.animation = shade.style.animation = "";
+    copy.style.animation = shade.style.animation = soundButton.style.animation = value.style.animation = "";
     privacy();
     options.onStart?.(milestone, color);
+    if (!options.privateNumbers()) audio.play();
     if (!reduced.matches && ctx) draw(duration, energy, color);
     timer = window.setTimeout(next, duration);
   }
@@ -103,6 +130,29 @@ export function createRevenueStage(parent: HTMLElement, options: {
       tilt: Math.random() * Math.PI, tint: i % 4 === 0 ? "#ffffff" : i % 7 === 0 && energy >= 6 ? "#b5c8ff" : color,
     }));
     const rings = 2 + Math.floor(energy / 2);
+    // Fireworks surround the number from 2k onward. Each thousand earns another burst;
+    // they are staggered across the phrase rather than flashing the whole screen at once.
+    const burstCount = energy < 2 ? 0 : Math.min(16, Math.floor(energy) + (energy >= 5 ? 1 : 0));
+    const anchors = [[.23, .28], [.77, .3], [.18, .7], [.82, .72], [.5, .16], [.5, .84]];
+    const bursts = Array.from({ length: burstCount }, (_, i) => {
+      const anchor = anchors[i % anchors.length];
+      return { x: w * (anchor[0] + (Math.random() - .5) * .06), y: h * (anchor[1] + (Math.random() - .5) * .04),
+        at: .7 + i / Math.max(1, burstCount - 1) * (duration / 1000 - 3.4),
+        radius: Math.min(w * .22, h * .22, 145) * (.65 + energy * .045),
+        sparks: Array.from({ length: Math.min(112, 32 + Math.floor(energy * 5)) }, (_, j) => ({
+          angle: j * 2.39996 + Math.random() * .15, speed: .55 + Math.random() * .65,
+          size: .7 + Math.random() * 1.5, white: j % 5 === 0,
+        })),
+      };
+    });
+    // A sparse star field lives for the whole phrase, leaving breathing room around the title.
+    const stars = Array.from({ length: Math.min(160, 36 + Math.floor(energy * 7)) }, (_, i) => {
+      const px = Math.random() * w;
+      let py = Math.random() * h;
+      if (Math.abs(px - x) < w * .26 && Math.abs(py - y) < h * .12) py += py < y ? -h * .18 : h * .18;
+      return { x: px, y: py, size: .65 + Math.random() * (i % 7 === 0 ? 3.2 : 1.3), phase: Math.random() * Math.PI * 2,
+        speed: .65 + Math.random() * .7, drift: 1 + Math.random() * 3, cross: i % 4 === 0 };
+    });
     const ease = (v: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, v)), 3);
     const render = (time: number) => {
       if (disposed || !active || document.hidden) { cancel(); return; }
@@ -113,6 +163,43 @@ export function createRevenueStage(parent: HTMLElement, options: {
       const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * 1.8);
       glow.addColorStop(0, `${color}18`); glow.addColorStop(.4, `${color}0d`); glow.addColorStop(1, `${color}00`);
       ctx.globalAlpha = fade; ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h);
+      for (const star of stars) {
+        const twinkle = .22 + .58 * ((Math.sin(t * star.speed + star.phase) + 1) / 2) ** 2;
+        const px = star.x + Math.sin(t * .16 + star.phase) * 8, py = star.y - t * star.drift;
+        const size = star.size * (.8 + twinkle * .3);
+        ctx.globalAlpha = fade * twinkle; ctx.fillStyle = star.cross ? "#eef7ff" : color;
+        ctx.beginPath();
+        if (star.cross) {
+          ctx.moveTo(px, py - size * 2.2); ctx.quadraticCurveTo(px + size * .25, py - size * .25, px + size * 1.5, py);
+          ctx.quadraticCurveTo(px + size * .25, py + size * .25, px, py + size * 2.2);
+          ctx.quadraticCurveTo(px - size * .25, py + size * .25, px - size * 1.5, py);
+          ctx.quadraticCurveTo(px - size * .25, py - size * .25, px, py - size * 2.2);
+        } else ctx.arc(px, py, size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const burst of bursts) {
+        const age = t - burst.at;
+        if (age < 0 || age > 2.6) continue;
+        const envelope = Math.min(1, age * 6) * Math.max(0, 1 - age / 2.6) ** 1.3;
+        const expansion = ease(age / 1.9), gravity = age * age * 13;
+        const halo = ctx.createRadialGradient(burst.x, burst.y, 0, burst.x, burst.y, burst.radius * 1.25);
+        halo.addColorStop(0, `${color}48`); halo.addColorStop(.35, `${color}18`); halo.addColorStop(1, `${color}00`);
+        ctx.globalAlpha = fade * envelope * .55; ctx.fillStyle = halo;
+        ctx.fillRect(burst.x - burst.radius * 1.25, burst.y - burst.radius * 1.25, burst.radius * 2.5, burst.radius * 2.5);
+        ctx.globalAlpha = fade * envelope * .28; ctx.strokeStyle = color; ctx.lineWidth = .8;
+        ctx.beginPath(); ctx.arc(burst.x, burst.y, burst.radius * expansion, 0, Math.PI * 2); ctx.stroke();
+        for (const spark of burst.sparks) {
+          const distance = burst.radius * expansion * spark.speed;
+          const px = burst.x + Math.cos(spark.angle) * distance, py = burst.y + Math.sin(spark.angle) * distance + gravity;
+          const trail = 4 + (1 - Math.min(1, age / 2.6)) * (8 + energy);
+          ctx.globalAlpha = fade * envelope * .8; ctx.strokeStyle = spark.white ? "#fff" : color;
+          ctx.lineWidth = spark.size * .65; ctx.beginPath();
+          ctx.moveTo(px - Math.cos(spark.angle) * trail, py - Math.sin(spark.angle) * trail - age * 3);
+          ctx.lineTo(px, py); ctx.stroke();
+          ctx.globalAlpha = fade * envelope; ctx.fillStyle = spark.white ? "#fff" : color;
+          ctx.beginPath(); ctx.arc(px, py, spark.size, 0, Math.PI * 2); ctx.fill();
+        }
+      }
       for (let i = 0; i < rings; i++) {
         const age = t - i * .14; if (age < 0) continue;
         const r = radius * (.5 + i * .13) * ease(age / 1.7);
@@ -160,6 +247,6 @@ export function createRevenueStage(parent: HTMLElement, options: {
       if (queue.length > 4) queue = [queue.reduce((best, item) => item.milestone.energy >= best.milestone.energy ? item : best)];
       if (!active) next();
     },
-    destroy() { disposed = true; cancel(); document.removeEventListener("visibilitychange", onVisibility); reduced.removeEventListener("change", onMotion); layer.remove(); },
+    destroy() { disposed = true; cancel(); audio.destroy(); document.removeEventListener("visibilitychange", onVisibility); reduced.removeEventListener("change", onMotion); layer.remove(); },
   };
 }

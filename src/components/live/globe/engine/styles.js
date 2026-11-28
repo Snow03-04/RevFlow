@@ -168,6 +168,9 @@ header > * { pointer-events: auto; }
 .row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 11px; align-items: center; padding: 8px 8px; border-radius: 12px; position: relative; }
 .badge { grid-row: 1 / 3; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--c);
   background: color-mix(in srgb, var(--c) 18%, #0b0e13); border: 1px solid color-mix(in srgb, var(--c) 42%, transparent); }
+.shopify-icon { display: block; width: 20px; height: 22px; object-fit: contain; }
+.order-upsell { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; color: #b4dec8; background: rgba(12, 30, 30, .92); border: 1px solid rgba(163, 216, 190, .42); }
+.order-upsell svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .l1 { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 14px; }
 .l1 .num { font-weight: 650; flex: none; }
 .l1 .where { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -183,8 +186,6 @@ header > * { pointer-events: auto; }
 #empty { margin: auto; padding: 0 24px 60px; text-align: center; color: var(--faint); font-size: 14px; line-height: 1.6; }
 
 /* ------------------------------------------------ "+€128" no globo */
-.upsell-coin { position: absolute; left: 0; top: 0; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: #b4dec8; background: rgba(12, 30, 30, .92); border: 1px solid rgba(163, 216, 190, .42); box-shadow: 0 0 18px rgba(134, 208, 178, .17); opacity: 0; pointer-events: none; will-change: transform, opacity; }
-.upsell-coin svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .pop { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; opacity: 0; will-change: transform, opacity; }
 .pop b { display: block; font-size: clamp(24px, 2.4vw, 46px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.05; color: #fff;
   text-shadow: 0 0 22px var(--c), 0 0 6px var(--c), 0 2px 12px #000; }

@@ -2,18 +2,27 @@
 //   sale   -> a cash-register "ka-ching": drawer click, small bell, coins settling
 //             (replaced by public/globe/venda.mp3 when that file exists)
 //   comet  -> a short, quiet whoosh
-//   record -> the bell as an arpeggio
+//   record -> a short, quiet whoosh
 // Browsers only allow audio after a click or key press on the page: `arm()` handles that.
+import { REVENUE_SOUND_KEY, REVENUE_SOUND_EVENT, revenueSoundEnabled, setRevenueSound } from "@/components/celebrations/revenue-audio";
 const BELL = [1, 2.76, 5.4, 8.93]; // partials of a small bell (deliberately not harmonic: that is the metal)
-const KEY = "revflow.globe.sound";
 
 export class Sound {
-  constructor() {
-    this.on = localStorage.getItem(KEY) !== "0"; // on unless switched off
+  constructor(privateNumbers = () => false) {
+    this.privateNumbers = privateNumbers;
+    this.on = revenueSoundEnabled(); // on unless switched off
     this.ctx = null; this.noise = null; this.custom = null;
+    this.onPreference = event => {
+      if (event.type === "storage" && event.key !== REVENUE_SOUND_KEY && event.key !== null) return;
+      this.on = typeof event.detail === "boolean" ? event.detail : revenueSoundEnabled();
+      this.refreshPrivacy();
+    };
+    window.addEventListener(REVENUE_SOUND_EVENT, this.onPreference);
+    window.addEventListener("storage", this.onPreference);
   }
 
   arm() {
+    if (this.privateNumbers()) return false;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
@@ -41,15 +50,21 @@ export class Sound {
     } catch { /* no file, or not audio: keep the synthesised sound */ }
   }
   toggle() {
-    this.on = !this.on;
-    localStorage.setItem(KEY, this.on ? "1" : "0");
+    setRevenueSound(!this.on);
     if (this.on && this.arm()) setTimeout(() => this.sale(60), 60);
     return this.on;
   }
-  get ready() { return this.on && this.ctx && this.ctx.state === "running"; }
+  refreshPrivacy() {
+    if (this.out && this.ctx) this.out.gain.setTargetAtTime(this.on && !this.privateNumbers() ? .8 : 0, this.ctx.currentTime, .02);
+  }
+  get ready() { return this.on && !this.privateNumbers() && this.ctx && this.ctx.state === "running"; }
   /** On, but still waiting for the first click on the page. */
-  get waiting() { return this.on && (!this.ctx || this.ctx.state !== "running"); }
-  close() { try { this.ctx?.close(); } catch { /* already closed */ } this.ctx = null; }
+  get waiting() { return this.on && !this.privateNumbers() && (!this.ctx || this.ctx.state !== "running"); }
+  close() {
+    window.removeEventListener(REVENUE_SOUND_EVENT, this.onPreference);
+    window.removeEventListener("storage", this.onPreference);
+    try { this.ctx?.close(); } catch { /* already closed */ } this.ctx = null;
+  }
 
   noiseHit(at, { freq, q = 1.5, gain, dur, type = "bandpass" }) {
     const c = this.ctx, t = c.currentTime + at;
@@ -99,10 +114,4 @@ export class Sound {
     src.start(t); src.stop(t + dur + 0.05);
   }
 
-  fanfare(energy = 1) {
-    if (!this.ready) return;
-    const notes = energy >= 10 ? [523.25, 783.99, 1046.5, 1318.5, 1568, 2093, 2637]
-      : energy >= 5 ? [783.99, 1046.5, 1318.5, 1568, 2093] : [1046.5, 1318.5, 1568, 2093];
-    notes.forEach((f, i) => this.bell(f, 0.35 + i * 0.12, 0.12, 1.8));
-  }
 }

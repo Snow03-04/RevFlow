@@ -7,7 +7,7 @@ const { revenueMilestone } = require("../src/lib/revenue-milestones.ts");
 function setup(t, reduced = true) {
   class Node {
     children = []; parent = null; hidden = false; attributes = {}; className = ""; ownText = "";
-    style = { setProperty() {} };
+    style = { setProperty(name, value) { this[name] = value; } };
     classList = { toggle() {} };
     append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
     replaceChildren(...children) { this.ownText = ""; this.children = []; this.append(...children); }
@@ -20,7 +20,9 @@ function setup(t, reduced = true) {
   const doc = new EventTarget(); doc.hidden = false; doc.body = new Node(); doc.createElement = () => new Node();
   const media = new EventTarget(); media.matches = reduced;
   const timers = new Map(); let nextTimer = 0, frames = 0;
-  const globals = { document: doc, window: { matchMedia: () => media, setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id; } },
+  const win = new EventTarget(); win.matchMedia = () => media;
+  win.setTimeout = (callback) => { const id = ++nextTimer; timers.set(id, callback); return id; };
+  const globals = { document: doc, window: win,
     clearTimeout: id => timers.delete(id), cancelAnimationFrame() {}, requestAnimationFrame() { frames++; return frames; } };
   for (const [key, value] of Object.entries(globals)) {
     const descriptor = Object.getOwnPropertyDescriptor(global, key);
@@ -66,5 +68,37 @@ test("burst reconciliation stays bounded and past-day captions do not claim toda
   assert.match(f.doc.body.children[0].children[3].textContent, /nesse dia/);
   assert.doesNotMatch(f.doc.body.children[0].children[3].textContent, /hoje/);
   stage.cancel(); assert.equal(f.timers.size, 0); assert.equal(f.doc.body.children[0].hidden, true);
+  stage.destroy();
+});
+
+test("headline celebrations hold their full longer duration and leave no visible overlay after completion", t => {
+  const f = setup(t, false);
+  const stage = createRevenueStage(f.doc.body, { privateNumbers: () => false });
+  stage.show([revenueMilestone(10000)], "EUR");
+  const layer = f.doc.body.children[0];
+  assert.equal(layer.style["--rf-duration"], "14200ms");
+  const finish = [...f.timers.values()][0]; finish();
+  assert.equal(layer.hidden, true); assert.equal(f.timers.size, 0);
+  assert.equal(layer.children[3].textContent, "REVFLOW · MARCO DO DIA");
+  stage.destroy();
+});
+
+test("private milestones are silent and hiding a visible milestone immediately stops its cue", t => {
+  const f = setup(t), audio = require("../src/components/celebrations/revenue-audio.ts");
+  const original = audio.createRevenueAudio;
+  let hidden = true, playing = false, plays = 0;
+  audio.createRevenueAudio = () => ({ enabled: true, toggle() {}, destroy() {},
+    play() { playing = true; plays++; }, stop() { playing = false; } });
+  t.after(() => { audio.createRevenueAudio = original; });
+  const stage = createRevenueStage(f.doc.body, { privateNumbers: () => hidden });
+  stage.show([revenueMilestone(5000)], "EUR");
+  const layer = f.doc.body.children[0];
+  assert.equal(plays, 0); assert.equal(layer.children[4].hidden, true);
+  hidden = false; stage.cancel(); stage.show([revenueMilestone(6000)], "EUR");
+  assert.equal(playing, true); assert.equal(plays, 1); assert.equal(layer.children[4].hidden, false);
+  hidden = true; stage.privacy();
+  assert.equal(playing, false); assert.equal(layer.children[4].hidden, true);
+  assert.doesNotMatch(layer.children[3].textContent, /\d|€/);
+  hidden = false; stage.privacy(); assert.equal(plays, 1, "unhiding never replays an old celebration");
   stage.destroy();
 });

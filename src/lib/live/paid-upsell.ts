@@ -1,4 +1,13 @@
 import type { GlobeOrder } from "@/types/globe";
+import type { GlobeUpsell } from "./replay-events";
+
+/** Keep the order badge across redraws, but never reveal a future replay payment. */
+export function hasPaidUpsell(order: GlobeOrder, history: Iterable<GlobeUpsell>, at = Infinity): boolean {
+  if (order.test || order.id.startsWith("test:")) return false;
+  if (order.upsells?.some(([, ts]) => ts <= at)) return true;
+  for (const event of history) if (event.order.id === order.id && event.ts <= at) return true;
+  return false;
+}
 
 /** Tracks confirmed purchases in native currency, independently of display FX.
  * Pending additions retain the last paid basket until Shopify confirms payment.
