@@ -12,6 +12,8 @@ import { broadcastLive } from "@/lib/live/realtime";
 import { displayRate, globeOrderFromShopify } from "@/lib/live/globe";
 import { readUpsellHistory, recordPaidUpsell } from "@/lib/live/upsell-history";
 import { PAID_UPSELL_TOPICS } from "@/lib/shopify/webhooks";
+import { fetchAfterSellEvents } from "@/lib/shopify/upsell-history";
+import { mergePaidAfterSells, needsAfterSellRecovery } from "@/lib/shopify/upsell-evidence";
 import type { Tables } from "@/types/database";
 
 export const dynamic = "force-dynamic";
@@ -53,13 +55,13 @@ async function storedOrder(db: Admin, conn: Connection, id: string) {
   return data;
 }
 
-async function storeFromDelivery(db: Admin, conn: Connection, topic: string, order: any, before?: any, transaction?: any) {
+async function storeFromDelivery(db: Admin, conn: Connection, topic: string, order: any, before?: any, transaction?: any, recovered: [string, number][] = []) {
   if (order.financial_status === "partially_paid") return { events: [] as [string, number][] };
   let history = recordPaidUpsell(before, order, transaction);
   if (topic === "orders/updated" || topic === "orders/paid") {
     const next = mapOrder(conn.user_id, conn.id, order);
     const stored = before === undefined ? await storedOrder(db, conn, next.shopify_order_id) : before;
-    history = recordPaidUpsell(stored, order, transaction);
+    history = mergePaidAfterSells(recordPaidUpsell(stored, order, transaction), recovered);
     const hasNewEvent = history.events.length > readUpsellHistory(stored?.globe).events.length;
     if (!hasNewEvent && stored && Number(stored.total_price) === next.total_price && Number(stored.total_refunded) === next.total_refunded
       && stored.financial_status === next.financial_status && !stored.cancelled_at === !next.cancelled_at) return null;
@@ -158,6 +160,7 @@ export async function POST(request: NextRequest) {
       if (!payment && (!topic.startsWith("orders/") || !payload.id)) return;
       try {
         let incoming = payload, before;
+        let recovered: [string, number][] = [];
         if (payment) {
           before = await storedOrder(admin, conn, String(payload.order_id));
           // A Shopify retry costs no second Shopify call, write or broadcast.
@@ -171,8 +174,15 @@ export async function POST(request: NextRequest) {
           const paidAt = Date.parse(payload.processed_at ?? payload.created_at ?? "");
           if (baseline && paidAt > baseline.at && Date.now() - paidAt >= 0 && Date.now() - paidAt < 90_000
             && Number(incoming.total_price) === baseline.total && !incoming.cancelled_at) throw new Error("Order total not reflected yet");
+          // An import may have stored the final basket before the payment
+          // webhook arrives. Recover from Shopify's app edit/payment evidence
+          // only for a possible additional charge, not every initial checkout.
+          const detected = recordPaidUpsell(before, incoming, payload);
+          if (needsAfterSellRecovery(incoming, payload, detected)) {
+            recovered = await fetchAfterSellEvents(conn.shop_domain, token, String(payload.order_id));
+          }
         }
-        const saved = await storeFromDelivery(admin, conn, payment ? "orders/paid" : topic, incoming, before, payment ? payload : undefined);
+        const saved = await storeFromDelivery(admin, conn, payment ? "orders/paid" : topic, incoming, before, payment ? payload : undefined, recovered);
         if (!saved) return;
         order = incoming; upsells = saved.events;
       } catch {

@@ -24,10 +24,28 @@ import { registerShopifyWebhooks, PAID_UPSELL_TOPICS, webhookAddress } from "@/l
 import { resolveShopifyToken } from "@/lib/shopify/auth";
 import { shopifyGet } from "@/lib/shopify/client";
 import { encryptToken } from "@/lib/crypto";
+import { recoverAfterSellPage } from "@/lib/shopify/upsell-history";
 
 export interface ActionResult {
   ok?: boolean;
   error?: string;
+}
+
+/** Small, resumable batches, authenticated and scoped to the selected owner.
+ * A manual repair only: never a timer or an automatic scan on page load. */
+export async function recoverAfterSellsAction(connectionId: string, cursor: string | null = null) {
+  const user = await getCurrentUser();
+  if (!user) return { error: "Sessão expirada." };
+  if (cursor != null && (typeof cursor !== "string" || cursor.length > 2048)) return { error: "Página inválida." };
+  const db = await createClient();
+  const { data: conn, error } = await db.from("shopify_connections").select("*")
+    .eq("id", connectionId).eq("user_id", user.id).in("status", ["active", "error"]).maybeSingle();
+  if (error || !conn) return { error: "Ligação indisponível." };
+  try {
+    const result = await recoverAfterSellPage(db, conn, await resolveShopifyToken(conn), cursor);
+    if (!result.cursor) revalidatePath("/globe");
+    return { ok: true as const, ...result };
+  } catch (error) { return { error: error instanceof Error ? error.message : "Não foi possível recuperar o histórico." }; }
 }
 
 /** Enable paid additions only for the store selected by its owner. */

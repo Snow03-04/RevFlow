@@ -16,6 +16,7 @@ const { liveTopic } = require("../src/lib/live/realtime.ts");
 
 // ---- what the receiver touches, replaced by recorders
 let connections = [], upserts = [], updates = [], recomputes = [], refetched = [], failUpsert = false, storedOrder = null, fetchedOrder = null, histories = [];
+let recoveredPayments = [], evidenceReads = 0, evidenceFailure = false;
 const settings = { currency: "EUR", timezone: "Europe/Lisbon", fx_rate_override: null, fx_override_currency: null };
 const admin = {
   from(table) {
@@ -33,6 +34,9 @@ Module._load = function (request, ...rest) {
   if (request === "@/lib/supabase/admin") return { createAdminClient: () => admin };
   if (request === "@/lib/crypto") return { ...realCrypto, decryptToken: value => value.replace(/^enc:/, "") };
   if (request === "@/lib/shopify/auth") return { resolveShopifyToken: async () => "shop-token" };
+  if (request === "@/lib/shopify/upsell-history") return { fetchAfterSellEvents: async () => {
+    evidenceReads++; if (evidenceFailure) throw new Error("Shopify unavailable"); return recoveredPayments;
+  } };
   if (request === "@/lib/shopify/client") return { shopifyGet: async (_shop, _token, path) => { refetched.push(path); return { data: { order: fetchedOrder ?? order({ id: 9001, refunds: [{ id: 77 }] }) } }; } };
   if (request === "@/lib/metrics") return { recomputeDailyMetrics: async (_db, userId, range) => { recomputes.push([userId, range]); return 1; } };
   if (request === "@/lib/fx") return { resolveFx: async (from, to) => (String(from).toUpperCase() === String(to).toUpperCase() ? 1 : 0.04) };
@@ -270,6 +274,29 @@ test("failed charges, authorizations, refunds and test payments do not read Shop
     assert.equal(result.response.status, 200);
     assert.deepEqual(refetched, []); assert.deepEqual(upserts, []); assert.deepEqual(result.pushed, []);
   }
+});
+
+test("an imported final basket cannot swallow a later payment webhook; provider failures request redelivery", async t => {
+  connections = [store({ webhook_ids: [1,2,3,4] })];
+  const paidAt = Date.parse("2026-11-24T20:00:00Z");
+  storedOrder = { total_price: 3630.2, total_refunded: 0, financial_status: "paid", cancelled_at: null, currency: "CZK",
+    processed_at: order().processed_at, live: { units: 4, lines: 3 } };
+  fetchedOrder = order({ total_price: "3630.20", line_items: [...order().line_items, { id: 3, quantity: 1 }], updated_at: "2026-11-24T20:00:01Z" });
+  recoveredPayments = [["123", paidAt]]; evidenceReads = 0;
+  t.after(() => { storedOrder = null; fetchedOrder = null; recoveredPayments = []; evidenceFailure = false; });
+  const charge = { id: 123, order_id: 9001, kind: "sale", status: "success", amount: "783.20", processed_at: new Date(paidAt).toISOString() };
+  evidenceFailure = true;
+  const unavailable = await run(t, charge, { topic: "order_transactions/create" });
+  assert.equal(unavailable.response.status, 503); assert.deepEqual(upserts, []);
+  evidenceFailure = false;
+  const result = await run(t, charge, { topic: "order_transactions/create" });
+  assert.equal(result.response.status, 200); assert.equal(evidenceReads, 2);
+  assert.deepEqual(histories[0].events, recoveredPayments);
+  assert.deepEqual(result.pushed[0].payload.upsells, recoveredPayments);
+  storedOrder.globe = histories[0];
+  const repeated = await run(t, charge, { topic: "order_transactions/create" });
+  assert.equal(repeated.response.status, 200); assert.equal(evidenceReads, 2);
+  assert.deepEqual(upserts, []); assert.deepEqual(refetched, []);
 });
 
 test("a new charge arriving before Shopify updates the order asks for redelivery", async t => {
