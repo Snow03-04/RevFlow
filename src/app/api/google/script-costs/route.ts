@@ -124,11 +124,14 @@ export async function POST(request: NextRequest) {
     try { await saveBudgetSnapshot(admin, user, account, { ...parsed.data.dailyBudget, storeId: store, currency: currency.toUpperCase() }); }
     catch { console.warn("Google budget observation unavailable; costs still import."); }
   }
-  const [stores, entries] = await Promise.all([
+  const [stores, entries, totals] = await Promise.all([
     selectAllByUser<{ id: string; shop_name: string | null; shop_domain: string }>(admin, "shopify_connections", "id,shop_name,shop_domain", user),
-    selectAllByUser<{ id: string; date: string; amount: number; label: string | null; currency: string | null }>(admin, "manual_entries", "id,date,amount,label,currency", user,
+    selectAllByUser<{ id: string; date: string; amount: number; label: string | null; currency: string | null; updated_at: string }>(admin, "manual_entries", "id,date,amount,label,currency,updated_at", user,
       (q) => q.eq("kind", "expense").gte("date", dates[0]).lte("date", dates[dates.length - 1]).order("created_at")),
+    selectAllByUser<{ date: string; updated_at: string }>(admin, "daily_metrics", "date,updated_at", user,
+      (q) => q.eq("shopify_connection_id", store).gte("date", dates[0]).lte("date", dates[dates.length - 1])),
   ]);
+  const totalUpdated = new Map(totals.map((row) => [row.date, Date.parse(row.updated_at)]));
   const storeEntries = entries.filter((e) => googleLabelStore(e.label, stores) === store);
   const legacy = storeEntries.filter((e) => !googleExpenseAccount(e.label));
   if (!account && storeEntries.some((e) => googleExpenseAccount(e.label))) {
@@ -220,17 +223,28 @@ export async function POST(request: NextRequest) {
       dayChanged = true;
     }
     if (dayChanged) changed.push(day.date);
-    else summary.unchanged++;
+    else {
+      summary.unchanged++;
+      // A timed-out import may already have saved its expenses. An identical
+      // retry must repair the missing/older totals without booking them twice.
+      const projectedAt = totalUpdated.get(day.date);
+      if (projectedAt === undefined || Date.parse(keep.updated_at) > projectedAt) changed.push(day.date);
+    }
   }
 
-  // Fold the new spend into daily_metrics and the P&L sheet right away. If this
-  // runs out of time the entries are already saved and the 15-min cron catches up.
+  // Raw costs are durable now. Invalidate before projection so a slow report
+  // cannot leave Finance showing the previous import.
+  invalidateSyncedViews();
+
+  // Only this store's totals changed. Recomputing every connected store here
+  // made even a one-day import exceed Netlify's 30-second request limit.
+  // Keep the complete reporting window, scoped to the authenticated store.
   let recomputed: { from: string; to: string } | null = null;
   if (changed.length > 0) {
     changed.sort();
     recomputed = { from: changed[0], to: changed[changed.length - 1] };
     try {
-      await recomputeDailyMetrics(admin, user, recomputed);
+      await recomputeDailyMetrics(admin, user, recomputed, { storeId: store });
       const { data: pnl } = await admin
         .from("pnl_settings")
         .select("user_id")
@@ -243,7 +257,8 @@ export async function POST(request: NextRequest) {
         }
       }
     } catch {
-      // cron will retry
+      recomputed = null;
+      console.warn("Google costs saved; store totals need a scheduled retry.");
     }
   }
 

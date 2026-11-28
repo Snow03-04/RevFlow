@@ -21,6 +21,68 @@ function post(account, cost, extra = {}) {
   const body = { user, store, token: googleScriptToken(user, store), currency: "EUR", customerId: account, days: [{ date, cost }], ...extra };
   return require("../src/app/api/google/script-costs/route.ts").POST(new Request("http://localhost/api/google/script-costs", { method: "POST", body: JSON.stringify(body) }));
 }
+
+test("A new Google account projects only its store and preserves the full import window", async (t) => {
+  const db = setup(t, {
+    shopify_connections: [shop, { ...shop, id: other, shop_name: "Outra loja", shop_domain: "other.myshopify.com" }],
+    pnl_settings: [{ user_id: user, currency: "€" }],
+  });
+  const events = [];
+  const metrics = t.mock.method(require("../src/lib/metrics.ts"), "recomputeDailyMetrics", async (client, owner, range, opts) => {
+    assert.equal(client, db);
+    assert.equal(owner, user);
+    assert.deepEqual(opts, { storeId: store });
+    assert.equal(db.tables.manual_entries.length, 32);
+    db.tables.daily_metrics = db.tables.manual_entries.map(row => ({
+      user_id: user, shopify_connection_id: store, date: row.date, updated_at: new Date().toISOString(),
+    }));
+    events.push("totals");
+    return 32;
+  });
+  t.mock.method(require("../src/lib/sync/invalidate.ts"), "invalidateSyncedViews", () => events.push("invalidate"));
+  const pnl = t.mock.method(require("../src/lib/trackers/pnl-import.ts"), "projectPnlMonth", async () => 1);
+  const days = Array.from({ length: 32 }, (_, i) => ({
+    date: new Date(Date.UTC(2026, 7, 21 + i)).toISOString().slice(0, 10), cost: i === 31 ? 179.18 : 0,
+  }));
+  const response = await post("2754165846", 179.18, { days });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).recomputed, { from: days[0].date, to: days[31].date });
+  assert.deepEqual(metrics.mock.calls[0].arguments[2], { from: days[0].date, to: days[31].date });
+  assert.deepEqual(events, ["invalidate", "totals", "invalidate"]);
+  assert.deepEqual(pnl.mock.calls.map(c => c.arguments.slice(2)), [[2026, 8], [2026, 9]]);
+  await post("2754165846", 179.18, { days });
+  assert.equal(metrics.mock.callCount(), 1, "an identical retry does not redo financial projections");
+  assert.equal(db.tables.manual_entries.length, 32, "an identical retry cannot duplicate costs");
+});
+
+test("A projection failure keeps imported costs visible without claiming completed totals", async (t) => {
+  const db = setup(t);
+  t.mock.method(require("../src/lib/metrics.ts"), "recomputeDailyMetrics", async () => { throw new Error("unavailable"); });
+  const invalidated = t.mock.method(require("../src/lib/sync/invalidate.ts"), "invalidateSyncedViews", () => {});
+  const response = await post("2754165846", 179.18);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).recomputed, null);
+  assert.equal(db.tables.manual_entries[0].amount, 179.18);
+  assert.equal(invalidated.mock.callCount(), 2);
+  const repaired = t.mock.method(require("../src/lib/metrics.ts"), "recomputeDailyMetrics", async () => 1);
+  assert.deepEqual((await (await post("2754165846", 179.18)).json()).recomputed, { from: date, to: date });
+  assert.equal(repaired.mock.callCount(), 1, "an identical retry repairs a missing projection");
+  assert.equal(db.tables.manual_entries.length, 1);
+});
+
+test("An interrupted Google update repairs older totals on an identical retry", async (t) => {
+  const db = setup(t, {
+    manual_entries: [{ id: "existing", user_id: user, kind: "expense", date, currency: "EUR",
+      label: "Google Valentina · conta 2754165846 · 179,18", amount: 179.18, updated_at: date + "T20:52:00Z" }],
+    daily_metrics: [{ user_id: user, shopify_connection_id: store, date, updated_at: date + "T20:41:00Z" }],
+  });
+  const metrics = t.mock.method(require("../src/lib/metrics.ts"), "recomputeDailyMetrics", async () => 1);
+  const result = await (await post("2754165846", 179.18)).json();
+  assert.equal(result.unchanged, 1);
+  assert.deepEqual(result.recomputed, { from: date, to: date });
+  assert.equal(metrics.mock.callCount(), 1);
+  assert.equal(db.writes.length, 0, "repairing derived totals does not rewrite source expenses");
+});
 test("Two Google accounts keep additive costs, verified zeros and independent corrections", async (t) => {
   const db = setup(t);
   for (const [account, amount] of [["1729221399", 61.85], ["3376585292", 0], ["1729221399", 70], ["3376585292", 5]]) {
