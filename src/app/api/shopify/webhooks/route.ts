@@ -47,12 +47,12 @@ async function storeFromDelivery(db: Admin, conn: Connection, topic: string, ord
   // A part-paid order is booked from Shopify's payment breakdown, which only
   // the import reads. It is still announced; the import stores its amounts.
   if (order.financial_status === "partially_paid") return "stored";
-  if (topic === "orders/updated") {
+  if (topic === "orders/updated" || topic === "orders/paid") {
     // Most updates are a fulfilment, a tag or a note. Only one that changes
     // what the sale is worth is stored (and announced): one small read decides.
     const next = mapOrder(conn.user_id, conn.id, order);
     const { data: stored, error } = await db.from("orders").select("total_price,total_refunded,financial_status,cancelled_at")
-      .eq("user_id", conn.user_id).eq("shopify_order_id", next.shopify_order_id).maybeSingle();
+      .eq("user_id", conn.user_id).eq("shopify_connection_id", conn.id).eq("shopify_order_id", next.shopify_order_id).maybeSingle();
     if (error) throw error;
     if (stored && Number(stored.total_price) === next.total_price && Number(stored.total_refunded) === next.total_refunded
       && stored.financial_status === next.financial_status && !stored.cancelled_at === !next.cancelled_at) return "unchanged";
@@ -86,7 +86,7 @@ async function storeAndRecalculate(db: Admin, conn: Connection, topic: string, p
 async function announce(conn: Connection, topic: string, order: any, settings: Settings | null): Promise<void> {
   if (topic === "orders/cancelled" || (topic === "orders/updated" && order.cancelled_at)) {
     if (!order.test) await broadcastLive(conn.user_id, "cancel", { id: `${conn.id}:${order.id}` });
-  } else if (topic === "orders/create" || (topic === "orders/updated" && !order.test)) {
+  } else if (topic === "orders/create" || ((topic === "orders/updated" || topic === "orders/paid") && !order.test && !order.cancelled_at)) {
     const rate = settings ? await displayRate(settings, order.currency ?? conn.reporting_base_currency) : 1;
     await broadcastLive(conn.user_id, topic === "orders/create" ? "order" : "update", {
       ...globeOrderFromShopify(conn.id, order, rate, conn.reporting_base_currency), ...(order.test ? { test: true } : {}),

@@ -7,6 +7,7 @@ import { Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { syncFeedback } from "@/lib/sync/feedback";
+import { LiveUpsells } from "./live-upsells";
 import {
   Select,
   SelectContent,
@@ -33,6 +34,7 @@ export function ConnectionCard({
   error,
   stores,
   storeId,
+  liveUpsells,
 }: {
   provider: "shopify" | "meta" | "google";
   id: string;
@@ -44,6 +46,7 @@ export function ConnectionCard({
   // Ad accounts (meta/google) can be attributed to a Shopify store.
   stores?: { id: string; label: string }[];
   storeId?: string | null;
+  liveUpsells?: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
@@ -96,6 +99,7 @@ export function ConnectionCard({
         {error && (
           <div className="max-w-md space-y-1 text-xs text-muted-foreground">{syncFeedback(error).notices.map(notice => <p key={notice.title}><span className="font-medium text-amber-500">{notice.title}.</span> {notice.detail}</p>)}</div>
         )}
+        {provider === "shopify" && liveUpsells !== undefined && <LiveUpsells id={id} enabled={liveUpsells} />}
         {showStorePicker && (
           <div className="flex items-center gap-2 pt-1">
             <span className="shrink-0 text-xs text-muted-foreground">Loja:</span>

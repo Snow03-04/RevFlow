@@ -183,6 +183,8 @@ header > * { pointer-events: auto; }
 #empty { margin: auto; padding: 0 24px 60px; text-align: center; color: var(--faint); font-size: 14px; line-height: 1.6; }
 
 /* ------------------------------------------------ "+€128" no globo */
+.upsell-coin { position: absolute; left: 0; top: 0; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: #b4dec8; background: rgba(12, 30, 30, .92); border: 1px solid rgba(163, 216, 190, .42); box-shadow: 0 0 18px rgba(134, 208, 178, .17); opacity: 0; pointer-events: none; will-change: transform, opacity; }
+.upsell-coin svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .pop { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; opacity: 0; will-change: transform, opacity; }
 .pop b { display: block; font-size: clamp(24px, 2.4vw, 46px); font-weight: 700; letter-spacing: -0.02em; line-height: 1.05; color: #fff;
   text-shadow: 0 0 22px var(--c), 0 0 6px var(--c), 0 2px 12px #000; }

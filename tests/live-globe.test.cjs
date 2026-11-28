@@ -23,7 +23,7 @@ const admin = {
       select: columns => ({ eq: async (_column, domain) => { assert.equal(columns, "*"); return { data: connections.filter(c => c.shop_domain === domain), error: null }; } }),
       update: values => ({ in: async (_column, ids) => { updates.push({ values, ids }); return { error: null }; } }),
     };
-    if (table === "orders") return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: storedOrder, error: null }) }) }) }) };
+    if (table === "orders") return { select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: storedOrder, error: null }) }) }) }) }) };
     if (table === "settings") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: settings, error: null }) }) }) };
     throw new Error(`unexpected table ${table}`);
   },
@@ -74,12 +74,12 @@ async function run(t, body, options) {
 }
 
 test("the live summary keeps a town and rounded coordinates, never the address or the buyer", () => {
-  assert.deepEqual(realSync.liveSummary(order()), { city: "Praha", lat: 50.1, lng: 14.36, item: "Křídla ve větru", lines: 2 });
-  assert.deepEqual(realSync.liveSummary({ billing_address: { city: "Lyon" }, line_items: [] }), { city: "Lyon", lat: null, lng: null, item: null, lines: 0 });
+  assert.deepEqual(realSync.liveSummary(order()), { city: "Praha", lat: 50.1, lng: 14.36, item: "Křídla ve větru", lines: 2, units: 3 });
+  assert.deepEqual(realSync.liveSummary({ billing_address: { city: "Lyon" }, line_items: [] }), { city: "Lyon", lat: null, lng: null, item: null, lines: 0, units: 0 });
   // Half a coordinate is no coordinate: the globe falls back to the country.
-  assert.deepEqual(realSync.liveSummary({ shipping_address: { city: "", latitude: "61.47", longitude: null } }), { city: null, lat: null, lng: null, item: null, lines: 0 });
+  assert.deepEqual(realSync.liveSummary({ shipping_address: { city: "", latitude: "61.47", longitude: null } }), { city: null, lat: null, lng: null, item: null, lines: 0, units: 0 });
   const raw = realSync.mapOrder("user-1", "store-1", order()).raw;
-  assert.deepEqual(raw.live, { city: "Praha", lat: 50.1, lng: 14.36, item: "Křídla ve větru", lines: 2 });
+  assert.deepEqual(raw.live, { city: "Praha", lat: 50.1, lng: 14.36, item: "Křídla ve větru", lines: 2, units: 3 });
   assert.deepEqual(Object.keys(raw).sort(), ["live", "payment_gateway_names", "updated_at"]);
   assert.doesNotMatch(JSON.stringify(raw), /Dlouh|Nov[aá]kov|buyer@|110 00/);
 });
@@ -104,7 +104,7 @@ test("a signed order is stored from the delivery itself and pushed to the owner'
   assert.equal(pushed[0].topic, liveTopic("user-1"));
   assert.equal(pushed[0].event, "order");
   assert.deepEqual(pushed[0].payload, { id: "store-1:9001", store: "store-1", num: "#SHOP1001", ts: Date.parse("2026-11-24T19:49:40Z"),
-    total: 2847, cur: "CZK", amount: 113.88, city: "Praha", cc: "CZ", lat: 50.1, lng: 14.36, title: "Křídla ve větru", more: 1 });
+    total: 2847, cur: "CZK", amount: 113.88, city: "Praha", cc: "CZ", lat: 50.1, lng: 14.36, title: "Křídla ve větru", more: 1, paid: true, revision: 0, units: 3 });
 });
 
 test("a delivery no connected store signed is refused and changes nothing", async t => {
@@ -125,12 +125,12 @@ test("the same shop connected by two accounts reaches only the account whose app
   assert.deepEqual(pushed.map(m => m.topic), [liveTopic("user-2")]);
 });
 
-test("payment and cancellation update the stored order; only a cancellation is announced", async t => {
+test("payment updates the existing order and cancellation removes it", async t => {
   connections = [store()];
   const paid = await run(t, order(), { topic: "orders/paid" });
   assert.equal(paid.response.status, 200);
   assert.equal(upserts.length, 1);
-  assert.deepEqual(paid.pushed, []);
+  assert.deepEqual(paid.pushed.map(m => [m.event, m.payload.id, m.payload.paid]), [["update", "store-1:9001", true]]);
   const cancelled = await run(t, order({ cancelled_at: "2026-11-24T20:00:00Z" }), { topic: "orders/cancelled" });
   assert.equal(upserts.length, 1);
   assert.deepEqual(cancelled.pushed.map(m => [m.event, m.payload]), [["cancel", { id: "store-1:9001" }]]);
@@ -233,6 +233,16 @@ test("a post-purchase upsell is stored and sent again with what the order is wor
   const missed = await run(t, order(), { topic: "orders/updated" });
   assert.equal(upserts.length, 1);
   assert.deepEqual(missed.pushed.map(m => m.event), ["update"]);
+});
+
+test("a repeated paid confirmation is dropped without another write or broadcast", async t => {
+  connections = [store()];
+  storedOrder = { total_price: 2847, total_refunded: 0, financial_status: "paid", cancelled_at: null };
+  t.after(() => { storedOrder = null; });
+  const { response, pushed } = await run(t, order(), { topic: "orders/paid" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(upserts, []);
+  assert.deepEqual(pushed, []);
 });
 
 // ---- a past day, read back for the globe to replay

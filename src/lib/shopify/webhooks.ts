@@ -8,25 +8,24 @@ import { clientEnv } from "@/lib/env";
 export const WEBHOOK_TOPICS = [
   "orders/create",
   "orders/updated",
+  "orders/paid",
   "orders/cancelled",
   "refunds/create",
   "app/uninstalled",
 ] as const;
 
-/** Topics a store's own custom app subscribes to: a new sale and its
- * cancellation. Every delivery is a function invocation, so the list is kept to
- * what makes an order appear at once.
- *
- * The receiver also handles `orders/updated` and `orders/paid` (a post-purchase
- * upsell arrives as an update seconds after the order). They are not subscribed
- * here because an order is updated many times in its life — every fulfilment,
- * tag or note — which multiplies invocations several times over. The import
- * books those changes. Add `"orders/updated"` to this list to have upsells
- * raise the live amount immediately. */
+/** Base subscriptions stay small; live upsells are enabled per store. */
 export const CUSTOM_APP_TOPICS = [
   "orders/create",
   "orders/cancelled",
   "app/uninstalled",
+] as const;
+
+/** The receiver drops updates with unchanged financial totals after one read. */
+export const PAID_UPSELL_TOPICS = [
+  ...CUSTOM_APP_TOPICS,
+  "orders/updated",
+  "orders/paid",
 ] as const;
 
 /** Where Shopify delivers webhooks, or null when this is not the deployed app:

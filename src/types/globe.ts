@@ -21,6 +21,11 @@ export interface GlobeOrder {
   /** First product's name; `more` counts the other lines. */
   title: string;
   more: number;
+  /** Confirmed payment and Shopify revision, for post-purchase notifications. */
+  paid?: boolean;
+  revision?: number;
+  /** Current item quantity. Optional for orders stored before this was recorded. */
+  units?: number;
   /** A Shopify test order: drawn as a rehearsal and never counted. Only on Realtime messages. */
   test?: boolean;
 }

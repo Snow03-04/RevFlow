@@ -4,6 +4,7 @@
 // Framework-free on purpose: it owns a shadow root, so the 3D canvas, its animation loop and its
 // styles are isolated from the React app around it. `mountGlobe` returns the function that tears
 // everything down again.
+import { createPaidUpsellTracker } from "@/lib/live/paid-upsell";
 import { liveSalesTotals, globeRevenueParts } from "@/lib/live/sales";
 import { createGlobe } from "./scene";
 import { Odometer, tween } from "./odometer";
@@ -53,7 +54,7 @@ const dayLong = (ymd, ref) => {
   catch { return `${dayShort(ymd)}/${ymd.slice(0, 4)}`; }
 };
 const weekday = (ymd) => { try { return new Intl.DateTimeFormat("pt-PT", { timeZone: "UTC", weekday: "short" }).format(noon(ymd)).replace(".", ""); } catch { return ""; } };
-const stubGlobe = { strike: () => sleep(500), setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, destroy() {}, software: false };
+const stubGlobe = { paidUpsell() {}, strike: () => sleep(500), setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, destroy() {}, software: false };
 
 /**
  * @param {HTMLElement} host element that receives the shadow root
@@ -90,6 +91,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     sales: null, stores: [], byKey: {}, orders: new Map(), shown: new Set(), prev: [], ads: { at: 0, updated: 0, today: {} }, week: {},
     filter: initialStore || localStorage.getItem("revflow.globe.store") || "all", mode: "live", vnow: null, skew: 0, day: "", ready: false, live: false, passed: "", topic: "",
   };
+  const paidUpsells = createPaidUpsellTracker();
   let adPacing = null;
   function paintSpend() {
     paintAdSpend(root, { report: adPacing, store: S.filter, day: S.day, replaying: !!away || S.mode !== "live",
@@ -415,38 +417,25 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     }
     if (test) setTimeout(() => removeOrder(o.id), 15000);
   }
-  /** The same order with a new amount. Grown by a post-purchase upsell: a second comet brings the difference. */
+  /** Update the same row immediately; a paid addition gets a small map icon. */
   function revalue(old, next) {
-    const delta = next.amount - old.amount;
-    if (delta > 0.5 && S.shown.has(old.id) && S.mode === "live") { upsell(old, next, delta); return; }
+    const event = paidUpsells.observe(next, S.mode === "live");
+    if (!event.accepted) return;
     Object.assign(old, next);
-    if (Math.abs(delta) > 0.005 && S.shown.has(old.id)) { rowOf(old.id)?.replaceWith(rowEl(old)); globe.addMarker(markerOf(old)); refresh(); }
-  }
-  async function upsell(o, next, delta) {
-    const st = S.byKey[o.store], vis = inFilter(o);
-    const apply = () => {
-      if (dead || !S.orders.has(o.id)) return;
-      const before = compute().rev;
-      Object.assign(o, next);
-      rowOf(o.id)?.replaceWith(rowEl(o, { fresh: true, upsell: true }));
-      globe.addMarker(markerOf(o));
+    if (S.shown.has(old.id)) {
+      rowOf(old.id)?.replaceWith(rowEl(old, { fresh: event.upsell, upsell: event.upsell }));
+      globe.addMarker(markerOf(old));
       refresh();
-      if (vis) { const aov = compute().aov || delta || 1; sound.sale(clamp(delta / (aov * 3), 0, 1)); milestone(before, before + delta); }
-    };
-    if (document.hidden || !vis) return apply();
-    sound.whoosh(0.9);
-    const [lat, lng] = geo(o);
-    // Counted at impact, and after four seconds at most if the window is drawing slowly.
-    await Promise.race([
-      globe.strike({ id: o.id, lat, lng, color: st.color, eur: next.amount, dim: false },
-        { label: { amount: "+" + money0(delta), where: `upsell · ${o.city || country(o.cc)}`, store: st.name }, duration: 1.05 }),
-      sleep(4000),
-    ]);
-    apply();
+    }
+    if (event.upsell && !document.hidden && inFilter(old)) {
+      const [lat, lng] = geo(old);
+      globe.paidUpsell({ lat, lng });
+    }
   }
   function removeOrder(id) {
     if (dead || !S.orders.delete(id)) return;
     S.shown.delete(id);
+    paidUpsells.delete(id);
     globe.removeMarker(id);
     dropRow(id);
     refresh();
@@ -572,6 +561,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     $(".odo").classList.toggle("after", AFTER.has(cur));
     S.stores = d.stores; S.byKey = Object.fromEntries(d.stores.map((s) => [s.key, s]));
     if (S.filter !== "all" && !S.byKey[S.filter]) S.filter = "all";
+    paidUpsells.clear();
+    d.orders.forEach((o) => paidUpsells.observe(o, false));
     S.orders = new Map(d.orders.map((o) => [o.id, o]));
     S.shown = new Set(S.orders.keys());
     S.day = d.day; S.prev = d.prev; S.ads = d.ads; S.week = d.week || {}; S.sales = d.sales || null; S.ready = true;
@@ -595,6 +586,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
           for (const id of [...S.orders.keys()]) if (!ids.has(id) && !id.startsWith("test:") && now() - S.orders.get(id).ts > 90_000) removeOrder(id);
           const fresh = [];
           for (const o of d.orders) {
+            if (!paidUpsells.observe(o, false).accepted) continue;
             const old = S.orders.get(o.id);
             if (old) { Object.assign(old, o); continue; }
             if (!S.byKey[o.store]) continue;
@@ -627,6 +619,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       if (old) { revalue(old, m.o); return; }
       if (!S.byKey[m.o.store]) { load(); return; } // a store connected after this view opened
       if (m.o.ts && dayFmt.format(new Date(m.o.ts)) !== S.day) return;
+      paidUpsells.observe(m.o, false);
       S.orders.set(m.o.id, m.o);
       enqueue(m.o, { test: !!m.test });
     } else if (m.t === "update" && m.o?.id) {

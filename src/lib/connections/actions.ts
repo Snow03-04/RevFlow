@@ -20,13 +20,35 @@ import {
   normalizeShopDomain,
   exchangeClientCredentials,
 } from "@/lib/shopify/oauth";
-import { registerShopifyWebhooks } from "@/lib/shopify/webhooks";
+import { registerShopifyWebhooks, PAID_UPSELL_TOPICS, webhookAddress } from "@/lib/shopify/webhooks";
+import { resolveShopifyToken } from "@/lib/shopify/auth";
 import { shopifyGet } from "@/lib/shopify/client";
 import { encryptToken } from "@/lib/crypto";
 
 export interface ActionResult {
   ok?: boolean;
   error?: string;
+}
+
+/** Enable paid additions only for the store selected by its owner. */
+export async function enableLiveUpsellsAction(connectionId: string): Promise<ActionResult> {
+  const user = await getCurrentUser();
+  if (!user) return { error: "Sessão expirada." };
+  if (!webhookAddress()) return { error: "Ativa esta opção na versão publicada do RevFlow." };
+  const db = await createClient();
+  const { data: conn, error } = await db.from("shopify_connections").select("*")
+    .eq("id", connectionId).eq("user_id", user.id).in("status", ["active", "error"]).maybeSingle();
+  if (error || !conn || conn.auth_type !== "client_credentials") return { error: "Ligação indisponível." };
+  try {
+    const token = await resolveShopifyToken(conn);
+    const ids = await registerShopifyWebhooks(conn.shop_domain, token, PAID_UPSELL_TOPICS);
+    if (ids.length !== PAID_UPSELL_TOPICS.length) return { error: "Não foi possível ativar todos os avisos. Tenta novamente." };
+    const { error: saveError } = await db.from("shopify_connections").update({ webhook_ids: ids })
+      .eq("id", conn.id).eq("user_id", user.id);
+    if (saveError) throw saveError;
+    revalidatePath("/connections");
+    return { ok: true };
+  } catch { return { error: "Não foi possível ligar os upsells ao vivo. Tenta novamente." }; }
 }
 
 /** Manual sync shares the same pipeline as automatic HTTP refreshes. */

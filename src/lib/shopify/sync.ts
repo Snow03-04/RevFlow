@@ -224,7 +224,7 @@ function lineDiscount(li: any): number {
  * rounded to about a kilometre and the first product's name. Never the street
  * address or the customer. Kept in `raw` so the live view needs no extra read.
  */
-export function liveSummary(o: any): { city: string | null; lat: number | null; lng: number | null; item: string | null; lines: number } {
+export function liveSummary(o: any): { city: string | null; lat: number | null; lng: number | null; item: string | null; lines: number; units: number } {
   const address = o.shipping_address ?? o.billing_address ?? null;
   const coordinate = (value: unknown) => {
     const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
@@ -238,6 +238,7 @@ export function liveSummary(o: any): { city: string | null; lat: number | null; 
     lng: lat != null && lng != null ? lng : null,
     item: typeof lines[0]?.title === "string" ? lines[0].title.slice(0, 90) : null,
     lines: lines.length,
+    units: lines.reduce((sum, line) => sum + Math.max(0, Number(line.current_quantity ?? line.quantity) || 0), 0),
   };
 }
 
