@@ -15,7 +15,7 @@ const realCrypto = require("../src/lib/crypto.ts");
 const { liveTopic } = require("../src/lib/live/realtime.ts");
 
 // ---- what the receiver touches, replaced by recorders
-let connections = [], upserts = [], updates = [], recomputes = [], refetched = [], failUpsert = false, storedOrder = null;
+let connections = [], upserts = [], updates = [], recomputes = [], refetched = [], failUpsert = false, storedOrder = null, fetchedOrder = null, histories = [];
 const settings = { currency: "EUR", timezone: "Europe/Lisbon", fx_rate_override: null, fx_override_currency: null };
 const admin = {
   from(table) {
@@ -33,11 +33,11 @@ Module._load = function (request, ...rest) {
   if (request === "@/lib/supabase/admin") return { createAdminClient: () => admin };
   if (request === "@/lib/crypto") return { ...realCrypto, decryptToken: value => value.replace(/^enc:/, "") };
   if (request === "@/lib/shopify/auth") return { resolveShopifyToken: async () => "shop-token" };
-  if (request === "@/lib/shopify/client") return { shopifyGet: async (_shop, _token, path) => { refetched.push(path); return { data: { order: order({ id: 9001, refunds: [{ id: 77 }] }) } }; } };
+  if (request === "@/lib/shopify/client") return { shopifyGet: async (_shop, _token, path) => { refetched.push(path); return { data: { order: fetchedOrder ?? order({ id: 9001, refunds: [{ id: 77 }] }) } }; } };
   if (request === "@/lib/metrics") return { recomputeDailyMetrics: async (_db, userId, range) => { recomputes.push([userId, range]); return 1; } };
   if (request === "@/lib/fx") return { resolveFx: async (from, to) => (String(from).toUpperCase() === String(to).toUpperCase() ? 1 : 0.04) };
   if (request === "@/lib/shopify/sync") return { ...realSync, buildVariantCostMap: async () => new Map(),
-    upsertOrder: async (ctx, order) => { if (failUpsert) throw new Error("database unavailable"); upserts.push({ userId: ctx.userId, connectionId: ctx.connectionId, hasToken: "token" in ctx, id: order.id }); } };
+    upsertOrder: async (ctx, order, _costs, history) => { if (failUpsert) throw new Error("database unavailable"); histories.push(history); upserts.push({ userId: ctx.userId, connectionId: ctx.connectionId, hasToken: "token" in ctx, id: order.id }); return history; } };
   return load.call(this, request, ...rest);
 };
 const { POST } = require("../src/app/api/shopify/webhooks/route.ts");
@@ -61,7 +61,7 @@ const deliver = (body, { topic = "orders/create", secret = "store-secret", domai
 };
 /** Run one delivery and return what it pushed to Realtime. */
 async function run(t, body, options) {
-  upserts = []; updates = []; recomputes = []; refetched = [];
+  upserts = []; updates = []; recomputes = []; refetched = []; histories = [];
   const pushed = [];
   t.mock.method(global, "fetch", async (url, init) => {
     assert.equal(String(url), "https://test.invalid/realtime/v1/api/broadcast");
@@ -104,7 +104,7 @@ test("a signed order is stored from the delivery itself and pushed to the owner'
   assert.equal(pushed[0].topic, liveTopic("user-1"));
   assert.equal(pushed[0].event, "order");
   assert.deepEqual(pushed[0].payload, { id: "store-1:9001", store: "store-1", num: "#SHOP1001", ts: Date.parse("2026-11-24T19:49:40Z"),
-    total: 2847, cur: "CZK", amount: 113.88, city: "Praha", cc: "CZ", lat: 50.1, lng: 14.36, title: "Křídla ve větru", more: 1, paid: true, revision: 0, units: 3 });
+    total: 2847, cur: "CZK", amount: 113.88, city: "Praha", cc: "CZ", lat: 50.1, lng: 14.36, title: "Křídla ve větru", more: 1, paid: true, revision: 0, units: 3, upsells: [] });
 });
 
 test("a delivery no connected store signed is refused and changes nothing", async t => {
@@ -245,6 +245,46 @@ test("a repeated paid confirmation is dropped without another write or broadcast
   assert.deepEqual(pushed, []);
 });
 
+test("a successful upsell charge is stored with its payment time; retries need no second Shopify read", async t => {
+  connections = [store({ webhook_ids: [1,2,3,4] })];
+  storedOrder = { total_price: 2847, total_refunded: 0, financial_status: "paid", cancelled_at: null, currency: "CZK",
+    processed_at: order().processed_at, live: { units: 3, lines: 2 } };
+  fetchedOrder = order({ total_price: "3630.20", line_items: [...order().line_items, { id: 3, quantity: 1 }], updated_at: "2026-11-24T20:00:01Z" });
+  t.after(() => { storedOrder = null; fetchedOrder = null; });
+  const charge = { id: 123, order_id: 9001, kind: "sale", status: "success", processed_at: "2026-11-24T20:00:00Z" };
+  const result = await run(t, charge, { topic: "order_transactions/create" });
+  assert.equal(result.response.status, 200);
+  assert.deepEqual(refetched, ["orders/9001"]);
+  assert.deepEqual(result.pushed[0].payload.upsells, [["123", Date.parse(charge.processed_at)]]);
+  assert.equal(recomputes.length, 0);
+  storedOrder.globe = histories[0];
+  const repeated = await run(t, charge, { topic: "order_transactions/create" });
+  assert.equal(repeated.response.status, 200);
+  assert.deepEqual(refetched, []); assert.deepEqual(upserts, []); assert.deepEqual(repeated.pushed, []);
+});
+
+test("failed charges, authorizations, refunds and test payments do not read Shopify or write orders", async t => {
+  connections = [store()];
+  for (const changes of [{ status: "failure" }, { kind: "authorization" }, { kind: "refund" }, { test: true }]) {
+    const result = await run(t, { id: 123, order_id: 9001, kind: "capture", status: "success", ...changes }, { topic: "order_transactions/create" });
+    assert.equal(result.response.status, 200);
+    assert.deepEqual(refetched, []); assert.deepEqual(upserts, []); assert.deepEqual(result.pushed, []);
+  }
+});
+
+test("a new charge arriving before Shopify updates the order asks for redelivery", async t => {
+  connections = [store()];
+  const at = Date.parse("2026-11-24T20:00:00Z");
+  t.mock.method(Date, "now", () => at + 1000);
+  storedOrder = { total_price: 2847, total_refunded: 0, financial_status: "paid", cancelled_at: null,
+    globe: { events: [], paid: { total: 2847, at: at - 60_000, cur: "CZK", units: 3, lines: 2 } } };
+  fetchedOrder = order();
+  t.after(() => { storedOrder = null; fetchedOrder = null; });
+  const result = await run(t, { id: 123, order_id: 9001, kind: "sale", status: "success", processed_at: new Date(at).toISOString() }, { topic: "order_transactions/create" });
+  assert.equal(result.response.status, 503);
+  assert.deepEqual(upserts, []); assert.deepEqual(result.pushed, []);
+});
+
 // ---- a past day, read back for the globe to replay
 const { replayableDay } = require("../src/lib/live/day.ts");
 const { readGlobeState } = require("../src/lib/live/globe.ts");
@@ -281,6 +321,19 @@ const dayTables = () => ({
 });
 const filter = (db, table, method) => db.calls.find(call => call.table === table).filters.find(f => f[0] === method);
 
+test("the payment day includes an older order's upsell without counting that order again", async () => {
+  const tables = dayTables();
+  const paidAt = Date.parse("2026-11-12T00:01:00Z");
+  tables.orders.push({ ...dayRow(99, "2026-11-09T20:00:00Z", 125, "EUR", "RO"),
+    upsellHistory: { events: [["tx-99", paidAt]] } });
+  const state = await readGlobeState(fakeDb(tables), "user-1", "2026-11-12");
+  assert.equal(state.orders.length, 2);
+  assert.equal(state.prev.length, 1);
+  assert.equal(state.upsells.length, 1);
+  assert.equal(state.upsells[0].ts, paidAt);
+  assert.equal(state.upsells[0].order.id, "store-1:99");
+});
+
 test("a replay is only offered for a real day that is not in the future", () => {
   assert.equal(replayableDay("2026-11-12", "2026-11-25"), "2026-11-12");
   assert.equal(replayableDay("2026-11-25", "2026-11-25"), "2026-11-25");
@@ -303,7 +356,7 @@ test("a past day is read as it ended: its orders, the eve as its pace and what i
   assert.deepEqual(state.ads.today, { "store-1": { amount: 30, google: 20, meta: 10 } });
   assert.deepEqual(state.week, { "2026-11-10": { "store-1": { n: 1, amount: 70 } } });
   // Only that day and its eve are asked for: nothing newer leaves the database.
-  assert.deepEqual(filter(db, "orders", "gte"), ["gte", "processed_at", "2026-11-11T00:00:00.000Z"]);
+  assert.match(filter(db, "orders", "or")[1], /processed_at.gte.2026-11-11T00:00:00.000Z/);
   assert.deepEqual(filter(db, "orders", "lt"), ["lt", "processed_at", "2026-11-13T00:00:00.000Z"]);
   assert.deepEqual([filter(db, "daily_metrics", "gte"), filter(db, "daily_metrics", "lte")], [["gte", "date", "2026-11-05"], ["lte", "date", "2026-11-12"]]);
 });

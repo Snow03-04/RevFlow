@@ -4,6 +4,9 @@
 // Framework-free on purpose: it owns a shadow root, so the 3D canvas, its animation loop and its
 // styles are isolated from the React app around it. `mountGlobe` returns the function that tears
 // everything down again.
+import { replayEvents } from "@/lib/live/replay-events";
+import { createRevenueMilestoneTracker, revenueMilestoneScope } from "@/lib/revenue-milestones";
+import { createRevenueStage } from "@/components/celebrations/revenue-stage";
 import { createPaidUpsellTracker } from "@/lib/live/paid-upsell";
 import { liveSalesTotals, globeRevenueParts } from "@/lib/live/sales";
 import { createGlobe } from "./scene";
@@ -88,8 +91,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
 
   // ---------------------------------------------------------------- state
   const S = {
-    sales: null, stores: [], byKey: {}, orders: new Map(), shown: new Set(), prev: [], ads: { at: 0, updated: 0, today: {} }, week: {},
-    filter: initialStore || localStorage.getItem("revflow.globe.store") || "all", mode: "live", vnow: null, skew: 0, day: "", ready: false, live: false, passed: "", topic: "",
+    sales: null, upsells: new Map(), stores: [], byKey: {}, orders: new Map(), shown: new Set(), prev: [], ads: { at: 0, updated: 0, today: {} }, week: {},
+    filter: initialStore || localStorage.getItem("revflow.globe.store") || "all", mode: "live", vnow: null, skew: 0, day: "", ready: false, live: false, passed: "", topic: "", milestoneAccount: "", timeZone: "UTC",
   };
   const paidUpsells = createPaidUpsellTracker();
   let adPacing = null;
@@ -127,6 +130,19 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   const sound = new Sound();
   const odo = new Odometer($("#odo"));
   let globe = stubGlobe;
+  let milestoneStorage;
+  try { milestoneStorage = window.localStorage; } catch { /* Memory-only if storage is blocked. */ }
+  const liveMilestones = createRevenueMilestoneTracker(milestoneStorage);
+  let replayMilestones = createRevenueMilestoneTracker();
+  let milestoneView = "", previousRevenue = null;
+  const revenueStage = createRevenueStage(wrap, {
+    privateNumbers: () => privateGlobe() || wrap.classList.contains("nofig"),
+    onStart: (milestone, color) => {
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.celebrate(color);
+      sound.fanfare(milestone.energy);
+    },
+  });
+  cleanups.push(() => revenueStage.destroy());
 
   // ---------------------------------------------------------------- sums
   function compute() {
@@ -157,6 +173,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   function refresh({ instant = false } = {}) {
     if (!S.ready || dead) return;
     const c = compute(), keys = c.keys;
+    observeMilestones(c);
     const st = S.byKey[S.filter];
     $("#hero-store").textContent = st ? st.name : "Todas as lojas";
     $("#hero-store").classList.toggle("sn", !!st);
@@ -376,17 +393,26 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     pumping = false;
   }
 
-  function milestone(before, after) {
-    const step = after < 1000 ? 250 : after < 5000 ? 500 : after < 20000 ? 1000 : 5000;
-    const c = compute();
-    if (S.passed !== S.day + S.filter && c.prevTotal > 0 && before <= c.prevTotal && after > c.prevTotal) {
-      S.passed = S.day + S.filter;
-      banner("ONTEM JÁ FICOU PARA TRÁS", `${money0(after)} hoje · ontem ${money0(c.prevTotal)}`, { fig: true });
+  function observeMilestones(c) {
+    const key = revenueMilestoneScope(S.milestoneAccount, S.day, cur, c.keys, `total:${S.timeZone}`);
+    const view = `${S.mode}:${key}`;
+    if (view !== milestoneView) { revenueStage.cancel(); previousRevenue = null; milestoneView = view; }
+    revenueStage.privacy();
+    // Live celebrations follow the same verified Shopify total as the counter. Never add an
+    // order to an analytics total that already contains it, or celebrate a fallback correction.
+    const verified = S.mode === "replay" || (S.sales?.day === S.day && S.sales.currency === cur && c.keys.every(key => !S.sales.unavailable.includes(key)));
+    const tracker = S.mode === "live" ? liveMilestones : replayMilestones;
+    if (!verified || !S.milestoneAccount) { tracker.reset(); previousRevenue = null; return; }
+    const visible = !document.hidden && !replayCtl?.stop && !replayCtl?.skip;
+    const moments = tracker.observe(key, c.rev, visible);
+    revenueStage.show(moments, cur, S.mode === "replay" ? "em faturação nesse dia" : "em faturação hoje");
+    if (!moments.length && visible && S.mode === "live" && previousRevenue !== null &&
+      S.passed !== key && c.prevTotal > 0 && previousRevenue <= c.prevTotal && c.rev > c.prevTotal) {
+      S.passed = key;
+      banner("ONTEM JÁ FICOU PARA TRÁS", "Mais um dia a crescer");
       globe.celebrate("#ffd27a"); sound.fanfare();
-    } else if (Math.floor(after / step) > Math.floor(before / step)) {
-      banner("MARCO DE HOJE", `${money0(Math.floor(after / step) * step)} ultrapassados`, { fig: true });
-      globe.celebrate(accent()); sound.fanfare();
     }
+    previousRevenue = c.rev;
   }
 
   async function celebrate(o, { test = false, replay = false } = {}) {
@@ -395,11 +421,10 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     const vis = inFilter(o);
     const land = () => {
       if (dead || !S.orders.has(o.id)) return; // cancelled meanwhile
-      const before = compute().rev;
       S.shown.add(o.id);
       if (vis && !rowOf(o.id)) addRow(o, { test });
       refresh();
-      if (vis) { const aov = compute().aov || o.amount || 1; sound.sale(clamp(o.amount / (aov * 3), 0, 1)); if (!test && !replay) milestone(before, before + o.amount); }
+      if (vis) { const aov = compute().aov || o.amount || 1; sound.sale(clamp(o.amount / (aov * 3), 0, 1)); }
     };
     if (document.hidden) { if (vis) addRow(o, { test }); globe.addMarker(markerOf(o)); land(); }
     else {
@@ -417,9 +442,27 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     }
     if (test) setTimeout(() => removeOrder(o.id), 15000);
   }
+  function showUpsell(order) {
+    if (document.hidden || !inFilter(order)) return;
+    const [lat, lng] = geo(order);
+    globe.paidUpsell({ lat, lng });
+  }
+  function rememberUpsells(order, show = false) {
+    let added = false;
+    for (const [transaction, ts] of order.upsells || []) {
+      if (dayFmt.format(new Date(ts)) !== S.day) continue;
+      const id = order.id + ":" + transaction;
+      if (S.upsells.has(id)) continue;
+      S.upsells.set(id, { id, ts, order: { ...order } }); added = true;
+      if (show && S.mode === "live") showUpsell(order);
+    }
+    return added;
+  }
   /** Update the same row immediately; a paid addition gets a small map icon. */
   function revalue(old, next) {
+    const confirmed = rememberUpsells(next, true);
     const event = paidUpsells.observe(next, S.mode === "live");
+    if (next.upsells) event.upsell = confirmed;
     if (!event.accepted) return;
     Object.assign(old, next);
     if (S.shown.has(old.id)) {
@@ -427,10 +470,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       globe.addMarker(markerOf(old));
       refresh();
     }
-    if (event.upsell && !document.hidden && inFilter(old)) {
-      const [lat, lng] = geo(old);
-      globe.paidUpsell({ lat, lng });
-    }
+    if (event.upsell && !next.upsells) showUpsell(old);
   }
   function removeOrder(id) {
     if (dead || !S.orders.delete(id)) return;
@@ -459,14 +499,16 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
 
   async function replayToday() {
     const list = [...S.orders.values()].filter((o) => inFilter(o) && !o.id.startsWith("test:")).sort((a, b) => a.ts - b.ts);
-    if (!list.length) return banner("REPETIÇÃO", "Ainda não há encomendas hoje");
+    const extras = [...S.upsells.values()].filter(e => inFilter(e.order));
+    if (!list.length && !extras.length) return banner("REPETIÇÃO", "Ainda não há encomendas hoje");
     const ctl = (replayCtl = { stop: false });
     S.mode = "replay"; setLive();
     for (const o of list) S.shown.delete(o.id);
     $("#orders").textContent = "";
     syncMarkers();
     const end = now();
-    await play(list, Math.min(list[0].ts - 20 * 60000, end - 3600000), end, ctl);
+    const first = Math.min(list[0]?.ts ?? end, ...extras.map(e => e.ts));
+    await play(list, Math.min(first - 20 * 60000, end - 3600000), end, ctl);
     if (dead) return;
     S.mode = "live"; S.vnow = null; replayCtl = null;
     for (const o of S.orders.values()) if (!queue.some((q) => q.o.id === o.id)) S.shown.add(o.id);
@@ -490,12 +532,14 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     if (d.day === S.day) return replayToday(); // the account's today is ahead of this browser's
     const orders = d.orders.filter((o) => S.byKey[o.store]).sort((a, b) => a.ts - b.ts);
     const list = orders.filter(inFilter);
-    if (!list.length) return banner("REPETIÇÃO", `Sem encomendas a ${name}`);
+    const extras = (d.upsells || []).filter(e => inFilter(e.order));
+    if (!list.length && !extras.length) return banner("REPETIÇÃO", `Sem encomendas a ${name}`);
 
     const ctl = (replayCtl = { stop: false, skip: false, wake: null });
-    away = { ymd: d.day, name, live: { orders: S.orders, shown: S.shown, prev: S.prev, ads: S.ads, week: S.week, sales: S.sales, day: S.day }, inbox: [], sale: false };
+    away = { ymd: d.day, name, live: { upsells: S.upsells, orders: S.orders, shown: S.shown, prev: S.prev, ads: S.ads, week: S.week, sales: S.sales, day: S.day }, inbox: [], sale: false };
     // The day's stores come in its own order: point its pace at this view's.
     const mine = d.stores.map((s) => S.stores.findIndex((x) => x.key === s.key));
+    S.upsells = new Map((d.upsells || []).map(e => [e.id, e]));
     S.orders = new Map(orders.map((o) => [o.id, o]));
     S.shown = new Set(orders.filter((o) => !inFilter(o)).map((o) => o.id));
     S.prev = d.prev.filter((p) => mine[p[2]] >= 0).map((p) => [p[0], p[1], mine[p[2]]]);
@@ -504,7 +548,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     $("#orders").textContent = "";
     syncMarkers();
     const end = d.end - 1000; // 23:59:59 of that day
-    await play(list, Math.max(d.start, Math.min(list[0].ts - 20 * 60000, end - 3600000)), end, ctl);
+    const first = Math.min(list[0]?.ts ?? end, ...extras.map(e => e.ts));
+    await play(list, Math.max(d.start, Math.min(first - 20 * 60000, end - 3600000)), end, ctl);
     if (dead) return;
     if (!ctl.stop) {
       // the day as it ended, until someone leaves or a sale comes in
@@ -526,7 +571,11 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   }
 
   /** Launch `list` (oldest first) in accelerated time between `start` and `end`, until it has played or is stopped. */
-  async function play(list, start, end, ctl) {
+  async function play(orders, start, end, ctl) {
+    const list = replayEvents(orders, [...S.upsells.values()].filter(e => inFilter(e.order)), start, end);
+    if (!list.length) return;
+    replayMilestones = createRevenueMilestoneTracker();
+    replayMilestones.observe(revenueMilestoneScope(S.milestoneAccount, S.day, cur, compute().keys, `total:${S.timeZone}`), 0);
     S.vnow = start;
     refresh();
     await sleep(900);
@@ -539,7 +588,11 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     let next = 0, lastPaint = 0;
     while (!ctl.stop && !ctl.skip && !dead) {
       const e = performance.now() - t0;
-      while (next < list.length && at[next] <= e) celebrate(list[next++], { replay: true });
+      while (next < list.length && at[next] <= e) {
+        const event = list[next++];
+        if (event.kind === "upsell") showUpsell(event.order);
+        else celebrate(event.order, { replay: true });
+      }
       // virtual clock: interpolate between launches so the time on screen matches the orders
       let v;
       if (next === 0) v = start + (list[0].ts - start) * (e / Math.max(at[0], 1));
@@ -555,6 +608,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
 
   // ---------------------------------------------------------------- server
   function initState(d) {
+    S.milestoneAccount = d.stores.map(store => store.key).sort().join(":");
+    S.timeZone = d.timeZone || "UTC";
     cur = d.currency || "EUR";
     setZone(d.timeZone || "UTC");
     $("#cur").textContent = sym(cur);
@@ -565,6 +620,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     d.orders.forEach((o) => paidUpsells.observe(o, false));
     S.orders = new Map(d.orders.map((o) => [o.id, o]));
     S.shown = new Set(S.orders.keys());
+    S.upsells = new Map((d.upsells || []).map(e => [e.id, e]));
     S.day = d.day; S.prev = d.prev; S.ads = d.ads; S.week = d.week || {}; S.sales = d.sales || null; S.ready = true;
     buildChips(); renderList(); syncMarkers({ fresh: true }); refresh();
   }
@@ -580,6 +636,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
         if (!S.ready || d.day !== S.day) initState(d);
         else {
           // read again (reconnected, or the periodic check): merge what changed meanwhile
+          for (const e of d.upsells || []) S.upsells.set(e.id, e);
           S.prev = d.prev; S.ads = d.ads; S.week = d.week || {}; S.sales = d.sales || null;
           S.stores.forEach((s) => { const fresh = d.stores.find((x) => x.key === s.key); if (fresh) Object.assign(s, { name: fresh.name, home: fresh.home }); });
           const ids = new Set(d.orders.map((o) => o.id));
@@ -619,12 +676,14 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       if (old) { revalue(old, m.o); return; }
       if (!S.byKey[m.o.store]) { load(); return; } // a store connected after this view opened
       if (m.o.ts && dayFmt.format(new Date(m.o.ts)) !== S.day) return;
+      rememberUpsells(m.o, true);
       paidUpsells.observe(m.o, false);
       S.orders.set(m.o.id, m.o);
       enqueue(m.o, { test: !!m.test });
     } else if (m.t === "update" && m.o?.id) {
       const old = S.orders.get(m.o.id);
-      if (old) revalue(old, m.o); // an order this view never saw arrives with the next state read
+      if (old) revalue(old, m.o);
+      else if (S.byKey[m.o.store]) rememberUpsells(m.o, true); // a payment can belong to an earlier order
     } else if (m.t === "cancel" && m.id) removeOrder(m.id);
   }
 
@@ -672,6 +731,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     const b = $("#btn-names");
     wrap.classList.toggle("names", privacy === "none");
     wrap.classList.toggle("nofig", privacy === "all");
+    revenueStage.privacy();
     paintSpend();
     b.classList.toggle("active", privacy === "none");
     b.classList.toggle("all", privacy === "all");
@@ -718,7 +778,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       if (i === 0) { for (const o of L.orders.values()) if (inFilter(o) && !o.id.startsWith("test:")) { n++; amount += o.amount; } }
       else { const per = L.week[ymd] || {}; for (const k of keys) { n += per[k]?.n || 0; amount += per[k]?.amount || 0; } }
       const b = el("button", "day" + (S.mode === "replay" && S.day === ymd ? " on" : ""));
-      b.type = "button"; b.disabled = !n;
+      // A payment on an older order can be the day's only event. Past days are read on demand.
+      b.type = "button"; b.disabled = i === 0 && !n && ![...L.upsells.values()].some(e => inFilter(e.order));
       b.append(el("span", "", i === 0 ? "Hoje" : i === 1 ? "Ontem" : `${weekday(ymd)} ${dayShort(ymd)}`), el("em", "fig", n === 1 ? "1 encomenda" : `${n} encomendas`), el("b", "fig", money0(amount)));
       b.onclick = () => startReplay(ymd);
       list.append(b);

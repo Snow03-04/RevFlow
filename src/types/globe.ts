@@ -26,6 +26,8 @@ export interface GlobeOrder {
   revision?: number;
   /** Current item quantity. Optional for orders stored before this was recorded. */
   units?: number;
+  /** Confirmed additional payments: transaction id and actual payment time. */
+  upsells?: [string, number][];
   /** A Shopify test order: drawn as a rehearsal and never counted. Only on Realtime messages. */
   test?: boolean;
 }
@@ -52,6 +54,8 @@ export interface GlobeState {
   currency: string;
   stores: GlobeStore[];
   orders: GlobeOrder[];
+  /** May include an upsell paid today on an order placed before midnight. */
+  upsells?: import("@/lib/live/replay-events").GlobeUpsell[];
   /** The day before's orders as [second of day, amount, store index]. */
   prev: [number, number, number][];
   /** Previous days' totals per store, from the stored daily metrics. */

@@ -149,7 +149,7 @@ export default async function ConnectionsPage({
                     key={c.id}
                     provider="shopify"
                     liveUpsells={c.auth_type === "client_credentials" && ["active", "error"].includes(c.status)
-                      ? Array.isArray(c.webhook_ids) && c.webhook_ids.length >= 5 : undefined}
+                      ? Array.isArray(c.webhook_ids) && c.webhook_ids.length === 4 : undefined}
                     id={c.id}
                     title={storeLabel(c.shop_name, c.shop_domain)}
                     subtitle={c.shop_domain}

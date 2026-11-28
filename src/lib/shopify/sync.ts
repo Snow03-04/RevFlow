@@ -6,6 +6,7 @@ import { selectAllByUser, selectAllIn } from "@/lib/supabase/paginate";
 import { fetchPaidPortion, type PaidPortion } from "@/lib/shopify/paid-portion";
 import { orderAccountingKey } from "./order-changes";
 import { ORDER_EVIDENCE_COLUMNS } from "./order-evidence";
+import { readUpsellHistory, type UpsellHistory } from "@/lib/live/upsell-history";
 
 type DB = SupabaseClient<Database>;
 
@@ -333,15 +334,18 @@ export async function upsertOrder(
   ctx: OrderSyncCtx,
   o: any,
   costByVariant: Map<string, number>,
-): Promise<void> {
+  globeHistory?: UpsellHistory,
+): Promise<UpsellHistory> {
   const { supabase, userId, connectionId } = ctx;
   const paidPortion = ctx.shop && ctx.token ? await fetchPaidPortion(ctx.shop, ctx.token, o) : null;
-  const { data: orderRow, error } = await supabase
+  const mapped = mapOrder(userId, connectionId, o, paidPortion);
+  if (globeHistory) mapped.raw = { ...(mapped.raw as object), globe: globeHistory } as typeof mapped.raw;
+  const { data: orderRow, error } = await (supabase
     .from("orders")
-    .upsert(mapOrder(userId, connectionId, o, paidPortion), {
+    .upsert(mapped, {
       onConflict: "user_id,shopify_order_id",
-    })
-    .select("id")
+    }) as any)
+    .select("id,globe:raw->globe")
     .single();
   if (error) throw error;
   const lineItems = mapOrderLineItems(userId, orderRow.id, o, costByVariant, paidPortion);
@@ -352,6 +356,7 @@ export async function upsertOrder(
       .upsert(lineItems, { onConflict: "user_id,shopify_line_item_id" });
     if (liErr) throw liErr;
   }
+  return readUpsellHistory(orderRow.globe ?? orderRow.raw?.globe ?? globeHistory);
 }
 
 /** Batch an import page so history does not need two DB requests per order.

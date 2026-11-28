@@ -10,6 +10,8 @@ import { recomputeDailyMetrics } from "@/lib/metrics";
 import { ymdInTz } from "@/lib/date";
 import { broadcastLive } from "@/lib/live/realtime";
 import { displayRate, globeOrderFromShopify } from "@/lib/live/globe";
+import { readUpsellHistory, recordPaidUpsell } from "@/lib/live/upsell-history";
+import { PAID_UPSELL_TOPICS } from "@/lib/shopify/webhooks";
 import type { Tables } from "@/types/database";
 
 export const dynamic = "force-dynamic";
@@ -43,23 +45,28 @@ const variantIds = (order: any): string[] => (order.line_items ?? []).flatMap((l
  * Recalculating per sale would spend seconds of function time on every order
  * of every account.
  */
-async function storeFromDelivery(db: Admin, conn: Connection, topic: string, order: any): Promise<"stored" | "unchanged"> {
-  // A part-paid order is booked from Shopify's payment breakdown, which only
-  // the import reads. It is still announced; the import stores its amounts.
-  if (order.financial_status === "partially_paid") return "stored";
+async function storedOrder(db: Admin, conn: Connection, id: string) {
+  const { data, error } = await (db.from("orders") as any)
+    .select("total_price,total_refunded,financial_status,cancelled_at,currency,processed_at,globe:raw->globe,live:raw->live")
+    .eq("user_id", conn.user_id).eq("shopify_connection_id", conn.id).eq("shopify_order_id", id).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+async function storeFromDelivery(db: Admin, conn: Connection, topic: string, order: any, before?: any, transaction?: any) {
+  if (order.financial_status === "partially_paid") return { events: [] as [string, number][] };
+  let history = recordPaidUpsell(before, order, transaction);
   if (topic === "orders/updated" || topic === "orders/paid") {
-    // Most updates are a fulfilment, a tag or a note. Only one that changes
-    // what the sale is worth is stored (and announced): one small read decides.
     const next = mapOrder(conn.user_id, conn.id, order);
-    const { data: stored, error } = await db.from("orders").select("total_price,total_refunded,financial_status,cancelled_at")
-      .eq("user_id", conn.user_id).eq("shopify_connection_id", conn.id).eq("shopify_order_id", next.shopify_order_id).maybeSingle();
-    if (error) throw error;
-    if (stored && Number(stored.total_price) === next.total_price && Number(stored.total_refunded) === next.total_refunded
-      && stored.financial_status === next.financial_status && !stored.cancelled_at === !next.cancelled_at) return "unchanged";
+    const stored = before === undefined ? await storedOrder(db, conn, next.shopify_order_id) : before;
+    history = recordPaidUpsell(stored, order, transaction);
+    const hasNewEvent = history.events.length > readUpsellHistory(stored?.globe).events.length;
+    if (!hasNewEvent && stored && Number(stored.total_price) === next.total_price && Number(stored.total_refunded) === next.total_refunded
+      && stored.financial_status === next.financial_status && !stored.cancelled_at === !next.cancelled_at) return null;
   }
   const costs = await buildVariantCostMap(db, conn.user_id, variantIds(order));
-  await upsertOrder({ supabase: db, userId: conn.user_id, connectionId: conn.id }, order, costs);
-  return "stored";
+  const enabled = !!transaction || topic === "orders/create" && Array.isArray(conn.webhook_ids) && conn.webhook_ids.length === PAID_UPSELL_TOPICS.length;
+  return await upsertOrder({ supabase: db, userId: conn.user_id, connectionId: conn.id }, order, costs, enabled ? history : undefined) ?? history;
 }
 
 /** A store on the shared OAuth app, as before: store the order (re-read after a
@@ -83,13 +90,13 @@ async function storeAndRecalculate(db: Admin, conn: Connection, topic: string, p
 /** Tell the account's open live views. A Shopify test order lands on the globe
  * as a rehearsal: shown, never counted. An update re-sends the order so a
  * post-purchase upsell raises the amount already on screen. */
-async function announce(conn: Connection, topic: string, order: any, settings: Settings | null): Promise<void> {
+async function announce(conn: Connection, topic: string, order: any, settings: Settings | null, upsells?: [string, number][]): Promise<void> {
   if (topic === "orders/cancelled" || (topic === "orders/updated" && order.cancelled_at)) {
     if (!order.test) await broadcastLive(conn.user_id, "cancel", { id: `${conn.id}:${order.id}` });
   } else if (topic === "orders/create" || ((topic === "orders/updated" || topic === "orders/paid") && !order.test && !order.cancelled_at)) {
     const rate = settings ? await displayRate(settings, order.currency ?? conn.reporting_base_currency) : 1;
     await broadcastLive(conn.user_id, topic === "orders/create" ? "order" : "update", {
-      ...globeOrderFromShopify(conn.id, order, rate, conn.reporting_base_currency), ...(order.test ? { test: true } : {}),
+      ...globeOrderFromShopify(conn.id, order, rate, conn.reporting_base_currency), ...(upsells ? { upsells } : {}), ...(order.test ? { test: true } : {}),
     });
   }
 }
@@ -138,30 +145,51 @@ export async function POST(request: NextRequest) {
   try { payload = JSON.parse(rawBody); } catch { /* Not a JSON document: nothing to store. */ }
   if (!payload || typeof payload !== "object") return NextResponse.json({ ok: true });
 
+  const payment = topic === "order_transactions/create";
+  // Failed payments, authorizations and refunds cannot be paid upsells.
+  if (payment && (payload.status !== "success" || !["sale", "capture"].includes(payload.kind) || payload.test
+    || !/^\d+$/.test(String(payload.order_id ?? "")) || !payload.id)) return NextResponse.json({ ok: true });
+
   let failed = false;
   await Promise.all(verified.filter((conn) => conn.status === "active" || conn.status === "error").map(async (conn) => {
-    const { data: settings } = await admin.from("settings").select("currency,timezone,fx_rate_override,fx_override_currency")
-      .eq("user_id", conn.user_id).maybeSingle();
-    let order: any | null = null;
-    if (customApp(conn)) {
-      // `refunds/create` carries the refund, not the order: the import books it.
-      if (!topic.startsWith("orders/") || !payload.id) return;
+    let order: any | null = null, upsells: [string, number][] | undefined;
+    let settings: Settings | null = null;
+    if (customApp(conn) || payment) {
+      if (!payment && (!topic.startsWith("orders/") || !payload.id)) return;
       try {
-        if (await storeFromDelivery(admin, conn, topic, payload) === "stored") order = payload;
+        let incoming = payload, before;
+        if (payment) {
+          before = await storedOrder(admin, conn, String(payload.order_id));
+          // A Shopify retry costs no second Shopify call, write or broadcast.
+          if (readUpsellHistory(before?.globe).events.some(e => e[0] === String(payload.id))) return;
+          const token = await resolveShopifyToken(conn);
+          incoming = (await shopifyGet<{ order: any }>(conn.shop_domain, token, `orders/${payload.order_id}`)).data.order;
+          if (!incoming?.id || String(incoming.id) !== String(payload.order_id)) throw new Error("Order mismatch");
+          // Shopify can deliver the charge before its order projection catches up.
+          if (["pending", "authorized", "partially_paid"].includes(incoming.financial_status) && !incoming.cancelled_at) throw new Error("Payment not reflected yet");
+          const baseline = readUpsellHistory(before?.globe).paid;
+          const paidAt = Date.parse(payload.processed_at ?? payload.created_at ?? "");
+          if (baseline && paidAt > baseline.at && Date.now() - paidAt >= 0 && Date.now() - paidAt < 90_000
+            && Number(incoming.total_price) === baseline.total && !incoming.cancelled_at) throw new Error("Order total not reflected yet");
+        }
+        const saved = await storeFromDelivery(admin, conn, payment ? "orders/paid" : topic, incoming, before, payment ? payload : undefined);
+        if (!saved) return;
+        order = incoming; upsells = saved.events;
       } catch {
-        console.warn("Shopify webhook: order was not stored");
-        failed = true;
-        return;
+        console.warn("Shopify webhook: order was not stored"); failed = true; return;
       }
     } else {
-      try {
-        order = await storeAndRecalculate(admin, conn, topic, payload, settings?.timezone ?? "UTC");
-      } catch {
-        // Don't fail the webhook on transient errors; the import reconciles later.
-        order = topic.startsWith("orders/") && payload.id ? payload : null;
-      }
+      const result = await admin.from("settings").select("currency,timezone,fx_rate_override,fx_override_currency")
+        .eq("user_id", conn.user_id).maybeSingle();
+      settings = result.data;
+      try { order = await storeAndRecalculate(admin, conn, topic, payload, settings?.timezone ?? "UTC"); }
+      catch { order = topic.startsWith("orders/") && payload.id ? payload : null; }
     }
-    if (order) await announce(conn, topic, order, settings ?? null);
+    if (order) {
+      if (!settings) settings = (await admin.from("settings").select("currency,timezone,fx_rate_override,fx_override_currency")
+        .eq("user_id", conn.user_id).maybeSingle()).data;
+      await announce(conn, payment ? "orders/paid" : topic, order, settings, upsells);
+    }
   }));
 
   return failed ? new NextResponse("Unavailable", { status: 503 }) : NextResponse.json({ ok: true });

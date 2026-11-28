@@ -211,11 +211,14 @@ test("Dashboard effects follow the selected single day, including yesterday and 
   const server = require("../src/lib/supabase/server.ts");
   const report = require("../src/lib/dashboard/report.ts");
   const { DashboardMetrics } = require("../src/components/dashboard/dashboard-metrics.tsx");
+  const { RevenueCelebration } = require("../src/components/celebrations/revenue-celebration.tsx");
   t.mock.method(server, "createClient", async () => ({}));
   t.mock.method(require("../src/lib/google/billing.ts"), "googleOverspendTotal", async () => 0);
   t.mock.method(report, "getParticipationReport", async () => ({ comparison: { current: { profit: 520, revenue: 1000, productCost: 100, conversionRate: 0.05 }, previous: {} }, totalCurrent: { revenue: 1000, productCost: 100 }, series: [], googleEstimatedAmount: 0, salesUnavailable: [] }));
   const heroes = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(heroes)
     : node.type === HeroMetric ? [node] : heroes(node.props?.children);
+  const celebrations = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(celebrations)
+    : node.type === RevenueCelebration ? [node] : celebrations(node.props?.children);
   for (const [period, from, to, expected] of [
     ["today", undefined, undefined, true], ["yesterday", undefined, undefined, true],
     ["custom", "2026-04-12", "2026-04-12", true], ["custom", "2026-04-12", "2026-04-14", false],
@@ -226,6 +229,7 @@ test("Dashboard effects follow the selected single day, including yesterday and 
     assert.equal(profit.props.daily, expected, `${period}: ${from}–${to}`);
     const html = renderToStaticMarkup(profit);
     assert.equal(html.includes('data-profit-style="gold"'), expected);
+    assert.equal(celebrations(tree).length, period === "today" ? 1 : 0, "revenue celebrations only observe today's daily total");
   }
 });
 

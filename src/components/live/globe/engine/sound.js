@@ -99,8 +99,10 @@ export class Sound {
     src.start(t); src.stop(t + dur + 0.05);
   }
 
-  fanfare() {
+  fanfare(energy = 1) {
     if (!this.ready) return;
-    [1046.5, 1318.5, 1568, 2093].forEach((f, i) => this.bell(f, 0.35 + i * 0.1, 0.16, 1.8));
+    const notes = energy >= 10 ? [523.25, 783.99, 1046.5, 1318.5, 1568, 2093, 2637]
+      : energy >= 5 ? [783.99, 1046.5, 1318.5, 1568, 2093] : [1046.5, 1318.5, 1568, 2093];
+    notes.forEach((f, i) => this.bell(f, 0.35 + i * 0.12, 0.12, 1.8));
   }
 }

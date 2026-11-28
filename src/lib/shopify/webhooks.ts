@@ -21,11 +21,10 @@ export const CUSTOM_APP_TOPICS = [
   "app/uninstalled",
 ] as const;
 
-/** The receiver drops updates with unchanged financial totals after one read. */
+/** Payment events avoid the stream of fulfilment, tag and note updates. */
 export const PAID_UPSELL_TOPICS = [
   ...CUSTOM_APP_TOPICS,
-  "orders/updated",
-  "orders/paid",
+  "order_transactions/create",
 ] as const;
 
 /** Where Shopify delivers webhooks, or null when this is not the deployed app:

@@ -19,6 +19,8 @@ import { GoogleSpendWarning } from "@/components/dashboard/google-spend-warning"
 import { DashboardLayouts } from "./dashboard-layouts";
 import { StoreOverview, type OverviewStore } from "./store-overview";
 import { AdSpendProgress } from "./ad-spend-progress";
+import { RevenueCelebration } from "@/components/celebrations/revenue-celebration";
+import { revenueMilestoneScope } from "@/lib/revenue-milestones";
 
 // Hero KPIs — shown large at the top with accent colors
 const HERO_KPIS: {
@@ -114,6 +116,14 @@ export async function DashboardMetrics({
   const spendSeries = series.map((p) => ({ date: p.date, value: p.adSpend }));
   const profitSeries = series.map((p) => ({ date: p.date, value: p.profit }));
   const roasSeries = series.map((p) => ({ date: p.date, value: p.roas }));
+
+  const celebration = current.from === todayYmd(tz) && current.to === current.from &&
+    !report.salesUnavailable.some(id => !storeId || id === storeId) ? (
+    <RevenueCelebration value={comparison.current.revenue} currency={currency}
+      scope={revenueMilestoneScope(googleScriptStores.map(store => store.id).sort().join(":"), current.from, currency,
+        storeId ? [storeId] : googleScriptStores.map(store => store.id),
+        showPersonalRevenue ? `personal:${tz}:${JSON.stringify([...storePercentages].sort())}` : `total:${tz}`)} />
+  ) : null;
 
   const dashboard = (
     <div className="space-y-8">
@@ -237,11 +247,11 @@ export async function DashboardMetrics({
       </section>
     </div>
   );
-  if (!report.overview) return dashboard;
-  return <DashboardLayouts dashboard={dashboard} overview={<div className="space-y-6">
+  if (!report.overview) return <>{celebration}{dashboard}</>;
+  return <>{celebration}<DashboardLayouts dashboard={dashboard} overview={<div className="space-y-6">
     {current.from === todayYmd(tz) && current.to === current.from && <AdSpendProgress storeId={storeId} />}
     <StoreOverview data={report.overview} stores={overviewStores.map((store) => ({ ...store, inactive: activity.get(store.id) === "inactive" }))}
       currency={currency} personalRevenue={personalRevenue} pendingStoreIds={[...new Set(googleWarnings.map((warning) => warning.storeId))]} />
     <GoogleSpendWarning warnings={googleWarnings} estimatedAmount={report.overview.stores.reduce((sum, store) => sum + store.googleEstimatedAmount, 0)} currency={currency} />
-  </div>} />;
+  </div>} /></>;
 }

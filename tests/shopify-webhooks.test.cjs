@@ -23,8 +23,8 @@ test("existing custom-app subscriptions gain updates/payment without replacing t
   hooks = ["orders/create", "orders/cancelled", "app/uninstalled"].map((topic, i) => ({ id: i + 1, topic, address }));
   created = [];
   const ids = await registerShopifyWebhooks("a.myshopify.com", "token", PAID_UPSELL_TOPICS);
-  assert.deepEqual(created.map(h => h.topic), ["orders/updated", "orders/paid"]);
-  assert.deepEqual(ids, [1,2,3,101,102]);
+  assert.deepEqual(created.map(h => h.topic), ["order_transactions/create"]);
+  assert.deepEqual(ids, [1,2,3,101]);
   hooks.push(...created.map((h, i) => ({ ...h, id: 101 + i })));
   created = [];
   await registerShopifyWebhooks("a.myshopify.com", "token", PAID_UPSELL_TOPICS);
