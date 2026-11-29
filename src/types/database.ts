@@ -1055,6 +1055,10 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      cogs_catalogue: {
+        Args: { p_user_id: string; p_store_id: string | null };
+        Returns: Json;
+      };
       revflow_my_access: { Args: Record<string, never>; Returns: Json };
       revflow_has_access: { Args: Record<string, never>; Returns: boolean };
       matcher_catalogue: {

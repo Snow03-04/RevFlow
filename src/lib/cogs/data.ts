@@ -13,6 +13,7 @@ import {
   type CostLineItem,
 } from "./order-cost";
 import { buildCollectionMatcher, packSize } from "./collection-match";
+import { fetchCostCatalogue } from "./catalogue";
 
 type DB = SupabaseClient<Database>;
 export const supplierOrderKey = (
@@ -125,10 +126,7 @@ export async function loadCostData(supabase: DB, userId: string, storeId?: strin
   function catalogueFor(storeId: string | null) {
     let catalogue = catalogues.get(storeId ?? "");
     if (!catalogue) {
-      catalogue = selectAllByUser<{ shopify_product_id: string; title: string | null }>(
-        supabase, "products", "shopify_product_id,title", userId,
-        (q) => storeId ? q.eq("shopify_connection_id", storeId) : q.is("shopify_connection_id", null),
-      ).then((rows) => rows.map((r) => ({ productId: r.shopify_product_id, title: r.title })));
+      catalogue = fetchCostCatalogue(supabase, userId, storeId);
       catalogues.set(storeId ?? "", catalogue);
     }
     return catalogue;
