@@ -42,6 +42,9 @@ function StoreCard({ store, report, index, currency, pendingGoogle, personalReve
   const current = report.current;
   const delta = current.profit - report.previous.profit;
   const personal = isPersonal(report);
+  // Follow the dashboard's personal-revenue setting, including independent
+  // advertising shares, without hiding ROAS on stores with shared profit.
+  const roasSpend = personalRevenue ? current.adSpend : report.total.adSpend;
   const inactive = store.inactive ?? (!!store.status && !["active", "error"].includes(store.status));
   const sign = current.profit > 0 ? "positive" : current.profit < 0 ? "negative" : "neutral";
   const initials = store.name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("");
@@ -73,7 +76,7 @@ function StoreCard({ store, report, index, currency, pendingGoogle, personalReve
       <div><dt>Encomendas</dt><dd>{formatNumber(current.ordersCount)}<span className={styles.units}> · {formatNumber(current.unitsSold)} itens</span></dd></div>
     </dl>
     <div className={styles.cardFoot}>
-      <span>{personal ? <>Loja: <span className="private-figure">{formatCurrency(report.total.profit, currency)}</span> de lucro</> : `ROAS ${current.adSpend > 0 ? formatMultiplier(report.total.roas) : "—"}`}</span>
+      <span>ROAS <span className="private-figure">{roasSpend > 0 ? formatMultiplier(current.roas) : "—"}</span></span>
       <Link href={dashboardStoreUrl(search.toString(), store.id)} aria-label={`Ver dashboard de ${store.name}`} className={styles.openStore}>Abrir loja <ArrowRight size={13} /></Link>
     </div>
     {(pendingGoogle || report.googleEstimatedAmount > 0) && <p className={styles.notice}><CircleAlert size={12} />{pendingGoogle ? "Google por confirmar · lucro provisório" : "Inclui gasto Google estimado"}</p>}
