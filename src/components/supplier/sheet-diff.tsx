@@ -118,7 +118,7 @@ export function SheetDiff({
               <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-xs text-amber-500">
                 Há diferenças a rever. <b>&quot;Aplicar custos&quot;</b> importa
                 preços novos ou alterados. Custos já confirmados são mantidos
-                quando uma linha desaparece ou fica sem preço.
+                quando uma linha desaparece ou fica em branco. “Out of stock” usa uma estimativa de 30%.
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Group
@@ -129,7 +129,7 @@ export function SheetDiff({
                   rows={diff.pending}
                   currency={diff.currency}
                   render={(r) =>
-                    formatCurrency(r.sheetCost ?? 0, r.sheetCurrency ?? diff.currency)
+                    r.sheetCost == null ? "Sem preço · estimativa 30%" : formatCurrency(r.sheetCost, r.sheetCurrency ?? diff.currency)
                   }
                 />
                 <Group
@@ -142,10 +142,10 @@ export function SheetDiff({
                   render={(r) => (
                     <span className="flex items-center gap-1.5">
                       <span className="text-muted-foreground line-through">
-                        {formatCurrency(r.appliedCost ?? 0, r.appliedCurrency ?? diff.currency)}
+                        {r.appliedCost == null ? "Sem preço · estimativa 30%" : formatCurrency(r.appliedCost, r.appliedCurrency ?? diff.currency)}
                       </span>
                       <ArrowRight className="h-3 w-3" />
-                      <b>{formatCurrency(r.sheetCost ?? 0, r.sheetCurrency ?? diff.currency)}</b>
+                      <b>{r.sheetCost == null ? "Sem preço · estimativa 30%" : formatCurrency(r.sheetCost, r.sheetCurrency ?? diff.currency)}</b>
                     </span>
                   )}
                 />
@@ -171,7 +171,7 @@ export function SheetDiff({
                   rows={diff.removed}
                   currency={diff.currency}
                   render={(r) =>
-                    formatCurrency(r.appliedCost ?? 0, r.appliedCurrency ?? diff.currency)
+                    r.appliedCost == null ? "Sem preço · estimativa 30%" : formatCurrency(r.appliedCost, r.appliedCurrency ?? diff.currency)
                   }
                 />
               </div>
