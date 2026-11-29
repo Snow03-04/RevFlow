@@ -226,7 +226,9 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
           {data?.pendingRefresh && " Há um recálculo pendente; a próxima sincronização volta a tentar."}
         </p>
         {!!data?.unpricedCount && <p className="text-xs text-amber-500">
-          {data.unpricedCount} encomendas na sheet ainda sem preço. O RevFlow estima pelo histórico do produto, quantidade e combinações já cotadas. Sem histórico suficiente, usa os custos configurados.
+          {data.unpricedCount} encomendas na sheet ainda sem preço.
+          {!!data.outOfStockCount && <> {data.outOfStockCount} com “out of stock”: estimativa de 30% do valor vendido.</>}
+          {data.unpricedCount > (data.outOfStockCount ?? 0) && <> Nas restantes, o RevFlow estima pelo histórico do produto, quantidade e combinações já cotadas. Sem histórico suficiente, usa os custos configurados.</>}
         </p>}
       </div>
 

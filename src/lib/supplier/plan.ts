@@ -35,7 +35,7 @@ export function buildSupplierPlan(
   euFeeRate: number | Map<string, number> = 0,
 ) {
   if (costs.errors.length) throw new Error(costs.errors.join(" "));
-  if (!costs.byOrder.size)
+  if (!costs.byOrder.size && !costs.outOfStockOrders?.length)
     throw new Error(
       "A sheet não tem encomendas com custo. Os custos anteriores foram mantidos.",
     );
@@ -50,7 +50,7 @@ export function buildSupplierPlan(
   for (const li of items)
     byOrder.set(li.order_id, [...(byOrder.get(li.order_id) ?? []), li]);
   const samples = new Map<string, Map<string, { cost: number; currency: string | null }[]>>();
-  const exact = [];
+  const exact: { order: string; cost: number | null; currency?: string | null; paid: boolean; orderId: string }[] = [];
   const unknownOrders = [];
   for (const row of costs.byOrder.values()) {
     const order = byNumber.get(row.order);
@@ -85,6 +85,11 @@ export function buildSupplierPlan(
     const daily = samples.get(pid) ?? new Map<string, { cost: number; currency: string | null }[]>();
     daily.set(day, [...(daily.get(day) ?? []), { cost, currency }]);
     samples.set(pid, daily);
+  }
+  for (const number of costs.outOfStockOrders ?? []) {
+    const order = byNumber.get(number);
+    if (!order) unknownOrders.push(number);
+    else exact.push({ order: number, orderId: order.id, cost: null, currency: null, paid: false });
   }
   if (!exact.length)
     throw new Error(

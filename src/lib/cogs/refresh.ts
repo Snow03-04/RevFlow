@@ -14,6 +14,12 @@ export async function refreshCostDependents(
   userId: string,
   opts: { storeId?: string; months?: string[]; dates?: string[]; sales?: boolean } = {},
 ): Promise<void> {
+  // A store repair must not replay months that only contain other stores.
+  // Besides unnecessary reads, that can exhaust a server action before the
+  // affected store's current costs ever reach its reports.
+  let firstOrderQuery = db.from("orders").select("processed_at")
+    .eq("user_id", userId).order("processed_at").limit(1);
+  if (opts.storeId) firstOrderQuery = firstOrderQuery.eq("shopify_connection_id", opts.storeId);
   const [
     { data: settings, error },
     { data: firstOrder, error: orderError },
@@ -21,13 +27,7 @@ export async function refreshCostDependents(
     roas,
   ] = await Promise.all([
     db.from("settings").select("*").eq("user_id", userId).single(),
-    db
-      .from("orders")
-      .select("processed_at")
-      .eq("user_id", userId)
-      .order("processed_at")
-      .limit(1)
-      .maybeSingle(),
+    firstOrderQuery.maybeSingle(),
     selectAllByUser<Tables<"pnl_settings">>(db, "pnl_settings", "*", userId),
     selectAllByUser<Tables<"roas_settings">>(db, "roas_settings", "*", userId),
   ]);

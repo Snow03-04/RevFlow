@@ -714,7 +714,7 @@ export interface Database {
           user_id: string;
           shopify_connection_id: string;
           order_number: string;
-          cost: number;
+          cost: number | null;
           currency: string | null;
           paid: boolean;
           source_ref: string | null;
@@ -724,7 +724,7 @@ export interface Database {
           user_id: string;
           shopify_connection_id: string;
           order_number: string;
-          cost: number;
+          cost: number | null;
           currency?: string | null;
           paid?: boolean;
           source_ref?: string | null;

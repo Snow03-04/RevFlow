@@ -25,6 +25,8 @@ export interface SupplierCosts {
   currency: string | null;
   errors: string[];
   unpricedOrders: string[];
+  /** Explicitly unavailable quotes use a 30% sales estimate, never a zero cost. */
+  outOfStockOrders?: string[];
   /** Batch totals, including totals accidentally sharing an order-number row. */
   summaryRows?: { order: string | null; cost: number; currency?: string | null; matchedOrders: number; componentOrders?: string[] }[];
 }
@@ -192,6 +194,7 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
   let unpaidCount = 0;
   const errors: string[] = [];
   const unpricedOrders: string[] = [];
+  const outOfStockOrders = new Set<string>();
   const currencies = new Set<string>();
   const summaryRows: NonNullable<SupplierCosts["summaryRows"]> = [];
   let block = new Map<string, number>(); // cents, unique orders since last total
@@ -225,6 +228,13 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
       }
       continue;
     }
+    if (/^out[\s-]+of[\s-]+stock[.!]?$/i.test(rawCost)) {
+      if (byOrder.has(order)) errors.push(`A encomenda ${order} tem preço e out of stock.`);
+      outOfStockOrders.add(order);
+      unpricedOrders.push(order);
+      clearBlock();
+      continue;
+    }
     if (!rawCost) {
       unpricedOrders.push(order);
       clearBlock();
@@ -233,6 +243,10 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
     if (cost == null) {
       errors.push(`Custo inválido na encomenda ${order}.`);
       clearBlock();
+      continue;
+    }
+    if (outOfStockOrders.has(order)) {
+      errors.push(`A encomenda ${order} tem preço e out of stock.`);
       continue;
     }
     // Some supplier tabs fill order numbers down into their payment-total row.
@@ -294,6 +308,7 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
     currency: currencies.size === 1 ? [...currencies][0] : null,
     errors,
     unpricedOrders,
+    outOfStockOrders: [...outOfStockOrders],
     summaryRows,
   };
 }

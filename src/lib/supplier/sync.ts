@@ -64,7 +64,7 @@ export function relearnSupplierPrices(db: DB, userId: string, storeId: string): 
     if (storeError) throw storeError;
     if (!store || !invoices.length) return false;
     const currency = settings.currency;
-    const byOrder = new Map(invoices.map((r) => [r.order_number,
+    const byOrder = new Map(invoices.filter(r => r.cost != null).map((r) => [r.order_number,
       { order: r.order_number, cost: Number(r.cost), currency: r.currency ?? currency, paid: r.paid }]));
     const [orders, existing] = await Promise.all([
       selectAllByUser<Tables<"orders">>(db, "orders", ORDER_COLUMNS, userId, (q) => q.eq("shopify_connection_id", storeId)),
@@ -73,7 +73,8 @@ export function relearnSupplierPrices(db: DB, userId: string, storeId: string): 
     const items = await selectAllIn<Tables<"order_line_items">>(db, "order_line_items",
       "order_id,shopify_product_id,quantity,current_quantity", userId, "order_id", orders.map((o) => o.id));
     const plan = buildSupplierPlan({ byOrder, currency, errors: [], paidTotal: 0, unpaidTotal: 0, paidCount: 0, unpaidCount: 0,
-      unpricedOrders: [] }, orders, items, storeId, settings.timezone, await euFeeRates(store, byOrder.values(), settings));
+      unpricedOrders: [], outOfStockOrders: invoices.filter(r => r.cost == null).map(r => r.order_number) },
+      orders, items, storeId, settings.timezone, await euFeeRates(store, byOrder.values(), settings));
     const { productUpdates, obsolete } = learnedPriceChanges(userId, currency, plan.productCosts, existing, items);
     await saveLearnedPrices(db, userId, productUpdates, obsolete);
     return productUpdates.length > 0 || obsolete.length > 0;
@@ -179,7 +180,8 @@ async function runSync(db: DB, userId: string, options: {
   // Repair totals previously imported as individual invoices. Only remove the
   // exact misclassified amount; an older genuine quote for that order survives.
   const savedByNumber = new Map(existingExact.map((row) => [row.order_number, row]));
-  const invalidExact = existingExact.filter((row) => {
+  const invalidExact = existingExact.filter((row): row is typeof row & { cost: number } => {
+    if (row.cost == null) return false;
     const summary = summaryByOrder.get(row.order_number);
     if (!summary || row.currency !== (summary.currency ?? currency)) return false;
     if (summary.cost === Number(row.cost)) return true;
@@ -193,25 +195,29 @@ async function runSync(db: DB, userId: string, options: {
   const invalidNumbers = new Set(invalidExact.map((row) => row.order_number));
   // Preserve learned prices as well as invoices when a supplier clears/moves
   // old rows. Only an explicit replacement may revise a confirmed amount.
-  const remembered = new Map(existingExact.filter((r) => !invalidNumbers.has(r.order_number))
+  const outOfStock = new Set([
+    ...existingExact.filter(r => r.cost == null && !costs.byOrder.has(r.order_number)).map(r => r.order_number),
+    ...costs.outOfStockOrders ?? [],
+  ]);
+  const remembered = new Map(existingExact.filter((r) => r.cost != null && !invalidNumbers.has(r.order_number) && !outOfStock.has(r.order_number))
     .map((r) => [r.order_number, { order: r.order_number, cost: Number(r.cost), currency: r.currency ?? settings.currency, paid: r.paid }]));
   for (const [number, row] of costs.byOrder) remembered.set(number,
     { ...row, currency: supplierRowCurrency(row, costs, settings.currency) });
   // Validate the current sheet independently; remembered rows must not hide an
   // empty or invalid response from Google.
   if (costs.errors.length) throw new Error(costs.errors.join(" "));
-  if (!costs.byOrder.size) throw new Error("A sheet não tem encomendas com custo. Os custos anteriores foram mantidos.");
+  if (!costs.byOrder.size && !costs.outOfStockOrders?.length) throw new Error("A sheet não tem encomendas com custo. Os custos anteriores foram mantidos.");
   // Sheet totals of eligible EU orders include the fee; learn prices without it.
-  const plan = buildSupplierPlan({ ...costs, byOrder: remembered }, orders, items, storeId, settings.timezone,
+  const plan = buildSupplierPlan({ ...costs, byOrder: remembered, outOfStockOrders: [...outOfStock] }, orders, items, storeId, settings.timezone,
     await euFeeRates(store, remembered.values(), settings));
   const { rows, productUpdates, obsolete } = learnedPriceChanges(userId, currency, plan.productCosts, existingProductCosts, items);
   const exact = plan.exact.map((r) => ({ user_id: userId, shopify_connection_id: storeId,
-    order_number: r.order, cost: r.cost, currency: r.currency ?? currency, paid: r.paid,
-    source_ref: costs.byOrder.has(r.order) ? sourceRef : savedByNumber.get(r.order)?.source_ref ?? null }));
+    order_number: r.order, cost: r.cost, currency: r.cost == null ? null : r.currency ?? currency, paid: r.paid,
+    source_ref: costs.byOrder.has(r.order) || costs.outOfStockOrders?.includes(r.order) ? sourceRef : savedByNumber.get(r.order)?.source_ref ?? null }));
   const existingByNumber = new Map(existingExact.map((r) => [r.order_number, r]));
   const exactUpdates = exact.filter((r) => {
     const old = existingByNumber.get(r.order_number);
-    return !old || Number(old.cost) !== r.cost || old.currency !== r.currency || old.paid !== r.paid || (old.source_ref ?? null) !== r.source_ref;
+    return !old || (old.cost == null ? null : Number(old.cost)) !== r.cost || old.currency !== r.currency || old.paid !== r.paid || (old.source_ref ?? null) !== r.source_ref;
   });
   // A missing/blank sheet row is not proof that an incurred supplier expense
   // disappeared. Retain the last confirmed exact cost until explicitly replaced.
@@ -219,7 +225,7 @@ async function runSync(db: DB, userId: string, options: {
   // financial amount. Avoid a full history recalculation just to stamp origin.
   const changed = exactUpdates.some((r) => {
     const old = existingByNumber.get(r.order_number);
-    return !old || Number(old.cost) !== r.cost || old.currency !== r.currency || old.paid !== r.paid;
+    return !old || (old.cost == null ? null : Number(old.cost)) !== r.cost || old.currency !== r.currency || old.paid !== r.paid;
   }) || productUpdates.length > 0 || obsolete.length > 0 || invalidExact.length > 0;
   const mustRefresh = changed || !!saved?.pendingRefresh || !options.automatic;
   async function saveBinding(pending: boolean) {
@@ -254,6 +260,6 @@ async function runSync(db: DB, userId: string, options: {
     await saveBinding(false);
   }
   return { changed, refreshed: mustRefresh && options.refresh !== false, productsUpdated: new Set(rows.map((r) => r.shopify_product_id)).size,
-    matchedOrders: plan.exact.filter((r) => costs.byOrder.has(r.order)).length, paidTotal: costs.paidTotal, unpaidTotal: costs.unpaidTotal,
+    matchedOrders: plan.exact.filter((r) => costs.byOrder.has(r.order) || costs.outOfStockOrders?.includes(r.order)).length, paidTotal: costs.paidTotal, unpaidTotal: costs.unpaidTotal,
     unknownOrders: plan.unknownOrders.length };
 }

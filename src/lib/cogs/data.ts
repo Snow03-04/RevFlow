@@ -79,9 +79,11 @@ export async function loadCostData(supabase: DB, userId: string, storeId?: strin
   const supplierByOrder = new Map(
     supplierRows.map((r) => [
       supplierOrderKey(r.shopify_connection_id, r.order_number),
-      { cost: Number(r.cost), currency: r.currency },
+      { cost: r.cost == null ? null : Number(r.cost), currency: r.currency },
     ]),
   );
+  // Explicitly unpriced rows must never teach unit or bundle prices.
+  const quotedRows = supplierRows.filter((r): r is typeof r & { cost: number } => r.cost != null);
   const currencies = new Set(
     [
       ...productCosts,
@@ -205,7 +207,7 @@ export async function loadCostData(supabase: DB, userId: string, storeId?: strin
     }
     if (storeId && supplierRows.some((row) => row.shopify_connection_id === storeId)) {
       const history = await historyFor(storeId);
-      const quotes = buildQuantityQuotes(history.orders, history.items, supplierRows, {
+      const quotes = buildQuantityQuotes(history.orders, history.items, quotedRows, {
         storeId, timezone: settings?.timezone ?? "UTC",
         toBase: (cost, currency) => costInBase(cost, currency, config),
         euFeeRate: config.euOrderFeeRate,
@@ -213,7 +215,7 @@ export async function loadCostData(supabase: DB, userId: string, storeId?: strin
       config.supplierBasketQuoteFor = quotes.basket;
       config.supplierProductQuoteFor = quotes.product;
       config.supplierUnitQuoteFor = quotes.unit;
-      config.supplierFamilyGroupsFor = buildFamilyQuotes(history.orders, history.items, supplierRows, {
+      config.supplierFamilyGroupsFor = buildFamilyQuotes(history.orders, history.items, quotedRows, {
         storeId, timezone: settings?.timezone ?? "UTC",
         toBase: (cost, currency) => costInBase(cost, currency, config),
         euFeeRate: config.euOrderFeeRate,

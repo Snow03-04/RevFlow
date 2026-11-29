@@ -185,7 +185,7 @@ export async function getSupplierDiff(
       ...empty,
       currency: costs.currency ?? settings.currency,
       appliedCount: applied.size,
-      sheetCount: costs.byOrder.size,
+      sheetCount: costs.byOrder.size + (costs.outOfStockOrders?.length ?? 0),
     };
     for (const [number, row] of costs.byOrder) {
       const old = applied.get(number);
@@ -204,13 +204,14 @@ export async function getSupplierDiff(
         });
       else {
         if (
+          old.cost == null ||
           Math.abs(Number(old.cost) - row.cost) > 0.005 ||
           appliedCurrency !== sheetCurrency
         )
           out.changed.push({
             order: number,
             sheetCost: row.cost,
-            appliedCost: Number(old.cost),
+            appliedCost: old.cost == null ? null : Number(old.cost),
             sheetCurrency,
             appliedCurrency,
           });
@@ -218,7 +219,7 @@ export async function getSupplierDiff(
           out.paidChanged.push({
             order: number,
             sheetCost: row.cost,
-            appliedCost: Number(old.cost),
+            appliedCost: old.cost == null ? null : Number(old.cost),
             sheetCurrency,
             appliedCurrency,
             sheetPaid: row.paid,
@@ -226,16 +227,23 @@ export async function getSupplierDiff(
           });
       }
     }
+    for (const number of costs.outOfStockOrders ?? []) {
+      const old = applied.get(number);
+      if (!known.has(number)) out.unknownOrders.push(number);
+      else if (!old) out.pending.push({ order: number, sheetCost: null, appliedCost: null });
+      else if (old.cost != null) out.changed.push({ order: number, sheetCost: null,
+        appliedCost: Number(old.cost), appliedCurrency: old.currency ?? settings.currency });
+    }
     for (const [number, row] of applied)
-      if (!costs.byOrder.has(number))
+      if (!costs.byOrder.has(number) && !costs.outOfStockOrders?.includes(number))
         out.removed.push({
           order: number,
           sheetCost: null,
-          appliedCost: Number(row.cost),
+          appliedCost: row.cost == null ? null : Number(row.cost),
           appliedCurrency: row.currency ?? settings.currency,
         });
     out.inSync =
-      costs.byOrder.size > 0 &&
+      out.sheetCount > 0 &&
       [
         out.pending,
         out.changed,
@@ -272,6 +280,7 @@ export interface SupplierData {
   autoSync: boolean;
   pendingRefresh: boolean;
   unpricedCount: number;
+  outOfStockCount?: number;
   ignoredSummaryCount: number;
   connections: { storeId: string; storeName: string; tabName: string; url: string }[];
 }
@@ -367,6 +376,7 @@ export async function getSupplierData(selectedStoreId?: string): Promise<Supplie
     paidCount: costs.paidCount,
     unpaidCount: costs.unpaidCount,
     unpricedCount: costs.unpricedOrders.length,
+    outOfStockCount: costs.outOfStockOrders?.length ?? 0,
     ignoredSummaryCount: costs.summaryRows?.length ?? 0,
     orders,
     unpaidOrders: orders

@@ -107,7 +107,7 @@ export interface OrderCostConfig {
   /** Items per variant ("2 kpl" = 2), so a pack counts fully in a collection. */
   packByVariant?: Map<string, number>;
   /** Exact cost for THIS order from the supplier sheet, if it has one. */
-  supplierCost?: { cost: number; currency: string | null };
+  supplierCost?: { cost: number | null; currency: string | null };
   /** base→display rate, to convert a display-currency sheet cost back to base. */
   storeToDisplay: number;
   /** Convert the currency actually stored on the row, including older costs. */
@@ -253,6 +253,20 @@ export function costOrder(
   ymd: string,
   cfg: OrderCostConfig,
 ): OrderCostResult {
+  if (cfg.supplierCost?.cost === null) {
+    // The supplier explicitly marked this order "out of stock". Use the
+    // requested 30% fallback even if older product/bundle quotes exist.
+    const result = costOrder(items.map(li => ({ ...li, unit_cost: null })), ymd, {
+      fallbackCostPct: 30, manualCostFor: () => undefined,
+      costByVariant: new Map(), productTiers: new Map(),
+      collectionByProduct: new Map(), collectionInfo: new Map(),
+      storeToDisplay: cfg.storeToDisplay,
+      euOrderFeeRate: cfg.euOrderFeeRate, destinationCountry: cfg.destinationCountry,
+    });
+    for (const line of result.lines) if (line.source === "percent")
+      line.note = ["Fornecedor: out of stock; estimativa de 30%.", line.note].filter(Boolean).join(" ");
+    return result;
+  }
   const collectionQty = new Map<
     string,
     { qty: number; members: Map<string, number>; auto: Set<string> }

@@ -37,4 +37,7 @@ test('Emitted worker imports mixed invoices and retains its existing durable ref
   assert.equal(queued,1);
   assert.equal(connection.supplierConnection(db.tables.settings[0].supplier_sheet_url).pendingRefresh,false);
   assert.deepEqual(db.tables.order_supplier_costs.map(r=>[r.cost,r.currency]),[[13,'EUR'],[35.15,'USD']]);
+  await syncSupplierCosts(db,'u',{storeId:'s',costs:parseSupplierCsv('1,€13,paid\n2,out of stock,'),deferRefresh:async()=>{queued++;}});
+  assert.equal(queued,2);
+  assert.equal(db.tables.order_supplier_costs.find(r=>r.order_number==='2').cost,null);
 });

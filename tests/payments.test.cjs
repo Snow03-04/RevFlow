@@ -83,13 +83,40 @@ test("A scoped payment repair recalculates only the affected month and still pro
   t.mock.method(metrics,"recomputeDailyMetrics",async(_db,uid,range,opts)=>{calls.push({kind:"metrics",uid,range,storeId:opts.storeId});});
   t.mock.method(pnl,"projectPnlMonth",async(_db,uid,year,month)=>{calls.push({kind:"pnl",uid,year,month});});
   t.mock.method(roas,"projectRoasMonth",async(_db,uid,year,month)=>{calls.push({kind:"roas",uid,year,month});});
-  const db=memoryDb({settings:[{user_id:"u",timezone:"UTC"}],orders:[{user_id:"u",processed_at:"2025-01-01T12:00:00Z"}],pnl_settings:[{user_id:"u"}],roas_settings:[{user_id:"u"}]});
+  const db=memoryDb({settings:[{user_id:"u",timezone:"UTC"}],orders:[{user_id:"u",shopify_connection_id:"s",processed_at:"2025-01-01T12:00:00Z"}],pnl_settings:[{user_id:"u"}],roas_settings:[{user_id:"u"}]});
   await refreshCostDependents(db,"u",{storeId:"s",months:["2026-06"]});
   assert.deepEqual(calls,[{kind:"metrics",uid:"u",range:{from:"2026-06-01",to:"2026-06-30"},storeId:"s"},{kind:"pnl",uid:"u",year:2026,month:6},{kind:"roas",uid:"u",year:2026,month:6}]);
   calls.length=0;
   await refreshCostDependents(db,"u",{storeId:"s",months:["2026-06"],dates:["2026-06-15","2026-06-16"]});
   assert.deepEqual(calls[0].range,{from:"2026-06-15",to:"2026-06-16"});
   assert.deepEqual(calls.map(c=>c.kind),["metrics","pnl","roas"]);
+});
+
+test("A store cost repair starts at that store's first order, while account repairs retain the full history", async t => {
+  const metrics=require("../src/lib/metrics.ts"), pnl=require("../src/lib/trackers/pnl-import.ts"), roas=require("../src/lib/trackers/roas-import.ts");
+  const {refreshCostDependents}=require("../src/lib/cogs/refresh.ts");
+  t.mock.method(require("../src/lib/date.ts"),"todayYmd",()=>"2026-11-29");
+  const ranges=[], months=[];
+  t.mock.method(metrics,"recomputeDailyMetrics",async(_db,_uid,range,opts)=>ranges.push({...range,storeId:opts.storeId}));
+  t.mock.method(pnl,"projectPnlMonth",async(_db,_uid,year,month)=>months.push(`pnl:${year}-${month}`));
+  t.mock.method(roas,"projectRoasMonth",async(_db,_uid,year,month)=>months.push(`roas:${year}-${month}`));
+  const db=memoryDb({settings:[{user_id:"u",timezone:"UTC"}],orders:[
+    {user_id:"u",shopify_connection_id:"older",processed_at:"2026-06-04T23:02:18Z"},
+    {user_id:"u",shopify_connection_id:"s",processed_at:"2026-11-12T08:37:31Z"},
+    {user_id:"other",shopify_connection_id:"s",processed_at:"2025-01-01T12:00:00Z"},
+  ],pnl_settings:[{user_id:"u"}],roas_settings:[{user_id:"u"}]});
+  await refreshCostDependents(db,"u",{storeId:"s"});
+  assert.deepEqual(ranges,[{from:"2026-11-01",to:"2026-11-29",storeId:"s"}]);
+  assert.deepEqual(months,["pnl:2026-11","roas:2026-11"]);
+  ranges.length=0; months.length=0;
+  await refreshCostDependents(db,"u",{});
+  assert.equal(ranges.length,6);
+  assert.equal(ranges[0].from,"2026-06-01");
+  assert.equal(months.length,12);
+  ranges.length=0; months.length=0;
+  await refreshCostDependents(db,"u",{storeId:"missing"});
+  assert.deepEqual(ranges,[]);
+  assert.deepEqual(months,[]);
 });
 test("Failed/cancelled payouts never count as paid or money on its way", () => {
   const r=reconcilePayments(normalizePayments([raw()], [payout({status:"failed"}),payout({id:21,status:"canceled"})],[]));
