@@ -123,6 +123,18 @@ export function projectParticipationDays(metrics: PnlMetric[], estimates: Google
     p.ratioProfit += calc.profit * (share.personalRatios ? share.profit : 1);
     p.ratioSpend += calc.ratioSpend * (share.personalRatios ? share.ads : 1);
     p.ratioCogs += calc.ratioCogs * (share.personalRatios ? share.expenses : 1);
+    // Keep fee-independent spend bases so edits can recalculate participation
+    // immediately, including when the original agency rate was zero.
+    const basis = p.agencyBasis ??= {
+      feeFb: feesByMonth[row.month - 1].feeFb, feeGoogle: feesByMonth[row.month - 1].feeGoogle,
+      expenseFb: 0, expenseGoogle: 0, profitFb: 0, profitGoogle: 0, ratioFb: 0, ratioGoogle: 0,
+    };
+    basis.expenseFb += adspendFb * share.expenses;
+    basis.expenseGoogle += (bookedGoogle + estimate) * share.expenses;
+    basis.profitFb += adspendFb * share.profit;
+    basis.profitGoogle += (bookedGoogle + estimate) * share.profit;
+    basis.ratioFb += adspendFb * (share.personalRatios ? share.profit : 1);
+    basis.ratioGoogle += (bookedGoogle + estimate) * (share.personalRatios ? share.profit : 1);
     days.set(date, row);
     if (estimate) googleEstimates[date] = (googleEstimates[date] ?? 0) + estimate * share.ads;
   }

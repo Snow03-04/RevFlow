@@ -33,6 +33,45 @@ test('Consolidated shares apply after store FX and preserve inherited expenses, 
   assert.equal(day.orders, 1);
 });
 
+test('Instant agency edits equal a fresh projection across FX, distinct shares, estimates and zero rates', () => {
+  const { projectParticipationDays } = require('../src/lib/trackers/pnl-projection.ts');
+  const date = '2026-11-10';
+  const metrics = [
+    { date, shopify_connection_id: 'a', gross_revenue: 1000, product_cost: 200, ad_spend_meta: 100, ad_spend_google: 50, payment_fees: 25, orders_count: 5 },
+    { date, shopify_connection_id: 'b', gross_revenue: 2000, product_cost: 600, ad_spend_meta: 400, ad_spend_google: 100, payment_fees: 40, orders_count: 8 },
+  ];
+  const estimates = [{ storeId: 'b', date, amount: 20 }, { storeId: 'a', date: '2026-11-11', amount: 30 }];
+  const rates = new Map([['a', 1], ['b', .5]]);
+  function calculate(report, fees) {
+    return report.days.map(d => calcPnlDay({
+      participation: d.participation, grossRevenue: d.gross_revenue, refunds: d.refunds, cogs: d.cogs,
+      adspendFb: d.adspend_fb, adspendGoogle: d.adspend_google + (report.googleEstimates[`2026-11-${d.day}`] ?? 0),
+      orders: d.orders, paymentFees: d.payment_fees, paymentAdjustment: d.payment_adjustment,
+    }, fees));
+  }
+  for (const personalRatios of [false, true]) {
+    const shares = new Map([
+      ['a', { profit: .5, expenses: .25, ads: 0, revenue: personalRatios ? .5 : 1, personalRatios }],
+      ['b', { profit: .75, expenses: 1, ads: .5, revenue: personalRatios ? .75 : 1, personalRatios }],
+    ]);
+    for (const original of [{ feeFb: .06, feeGoogle: .1 }, { feeFb: 0, feeGoogle: 0 }]) {
+      const fees = { ...original, paymentPct: .025, txFee: .3 };
+      const stored = projectParticipationDays(metrics, estimates, rates, shares, Array(12).fill(fees));
+      for (const next of [{ ...fees, feeFb: 0, feeGoogle: 0 }, { ...fees, feeFb: .0325, feeGoogle: .07 }]) {
+        const preview = calculate(stored, next);
+        const persisted = calculate(projectParticipationDays(metrics, estimates, rates, shares, Array(12).fill(next)), next);
+        preview.forEach((row, i) => {
+          for (const key of Object.keys(row)) row[key] == null ? assert.equal(persisted[i][key], null) : close(row[key], persisted[i][key]);
+        });
+        close(preview[0].agencyFeeFb, 225 * next.feeFb);
+        close(preview[0].agencyFeeGoogle, 82.5 * next.feeGoogle);
+        close(preview[0].profit, 620 - 200 * next.feeFb - 77.5 * next.feeGoogle);
+        close(preview[1].profit, -15 - 15 * next.feeGoogle);
+      }
+    }
+  }
+});
+
 test('Imported store fees drive profit; only manual rows use the general estimate', () => {
   const input={grossRevenue:15792.42,refunds:0,cogs:5251.28,adspendFb:3760.42,adspendGoogle:970.05,
     orders:224,paymentFees:694.8,paymentAdjustment:-815.68};

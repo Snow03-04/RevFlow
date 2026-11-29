@@ -6,7 +6,15 @@ export type PnlSheetDay = Pick<Tables<"pnl_days">,
   "year" | "month" | "day" | "gross_revenue" | "refunds" | "cogs" | "adspend_fb" | "adspend_google" | "orders" | "notes"> & { payment_fees?: number | null; payment_adjustment?: number; eu_order_fees?: number };
 
 export type PnlRatioAmounts = { ratioProfit: number; ratioSpend: number; ratioCogs: number };
-export type PnlParticipation = PnlRatioAmounts & { profit: number; agencyFeeFb: number; agencyFeeGoogle: number };
+export type PnlParticipation = PnlRatioAmounts & {
+  profit: number; agencyFeeFb: number; agencyFeeGoogle: number;
+  agencyBasis?: {
+    feeFb: number; feeGoogle: number;
+    expenseFb: number; expenseGoogle: number;
+    profitFb: number; profitGoogle: number;
+    ratioFb: number; ratioGoogle: number;
+  };
+};
 export type PnlReportDay = PnlSheetDay & { participation?: PnlParticipation };
 export type PnlReportInput = PnlDayInput & { participation?: PnlParticipation };
 
@@ -61,8 +69,9 @@ export interface PnlDayCalc extends PnlRatioAmounts {
 
 export function calcPnlDay(i: PnlReportInput, f: PnlFees): PnlDayCalc {
   const netRevenue = i.grossRevenue - i.refunds;
-  const agencyFeeFb = i.participation?.agencyFeeFb ?? i.adspendFb * f.feeFb;
-  const agencyFeeGoogle = i.participation?.agencyFeeGoogle ?? i.adspendGoogle * f.feeGoogle;
+  const basis = i.participation?.agencyBasis;
+  const agencyFeeFb = basis ? basis.expenseFb * f.feeFb : i.participation?.agencyFeeFb ?? i.adspendFb * f.feeFb;
+  const agencyFeeGoogle = basis ? basis.expenseGoogle * f.feeGoogle : i.participation?.agencyFeeGoogle ?? i.adspendGoogle * f.feeGoogle;
   const transactionFee = i.orders * f.txFee;
   // Imported fees already apply each store's policy (verified Shopify charges
   // or its configured estimate). Only unimported/manual rows use global fees.
@@ -75,8 +84,12 @@ export function calcPnlDay(i: PnlReportInput, f: PnlFees): PnlDayCalc {
     agencyFeeFb +
     agencyFeeGoogle +
     paymentFee;
-  const profit = i.participation?.profit ?? netRevenue - totalCosts + (i.paymentAdjustment ?? 0);
-  const ratioProfit = i.participation?.ratioProfit ?? profit;
+  const profit = i.participation
+    ? i.participation.profit + (basis ? (basis.feeFb - f.feeFb) * basis.profitFb + (basis.feeGoogle - f.feeGoogle) * basis.profitGoogle : 0)
+    : netRevenue - totalCosts + (i.paymentAdjustment ?? 0);
+  const ratioProfit = i.participation
+    ? i.participation.ratioProfit + (basis ? (basis.feeFb - f.feeFb) * basis.ratioFb + (basis.feeGoogle - f.feeGoogle) * basis.ratioGoogle : 0)
+    : profit;
   const ratioSpend = i.participation?.ratioSpend ?? i.adspendFb + i.adspendGoogle;
   const ratioCogs = i.participation?.ratioCogs ?? i.cogs - (i.euOrderFees ?? 0);
 

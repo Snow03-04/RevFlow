@@ -909,7 +909,7 @@ test("P&L estimates affect daily costs, fees, profit, ROAS and cumulative totals
   assert.match(confirmed, /€376\.80/); // Estimates disappear when replaced by confirmed imports.
   const storeSheet = renderPnlSheet({ ...props, googleEstimates: estimates, readOnly: true });
   assert.match(storeSheet, /€261\.30/);
-  assert.doesNotMatch(storeSheet, /Notes|Guardado automaticamente|Atualizar valores importados/);
+  assert.doesNotMatch(storeSheet, /Notes|Atualizar valores importados/);
   assert.equal((storeSheet.match(/<input/g) || []).length, 2); // Only the monthly agency fees are editable.
   assert.match(storeSheet, /Taxas Shopify incluídas automaticamente/);
 });

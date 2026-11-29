@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Download, Loader2 } from "lucide-react";
 import type { Tables } from "@/types/database";
 import {
@@ -78,12 +78,15 @@ export function PnlSheet({
     paymentPct: defaultFees.paymentPct, // Shopify % — set in P&L Settings
   }), [defaultFees, override]);
   const [editableFees, setFees] = useState(configuredFees);
-  const fees = readOnly ? configuredFees : editableFees;
+  const fees = editableFees;
+  const previewAgencyFees = useCallback((next: Pick<PnlFees, "feeFb" | "feeGoogle">) => {
+    setFees(prev => ({ ...prev, ...next }));
+  }, []);
 
   useEffect(() => {
-    setFees((prev) => prev.paymentPct === defaultFees.paymentPct ? prev :
-      { ...prev, paymentPct: defaultFees.paymentPct });
-  }, [defaultFees.paymentPct]);
+    setFees((prev) => prev.paymentPct === defaultFees.paymentPct && (!readOnly || prev.txFee === configuredFees.txFee) ? prev :
+      { ...prev, paymentPct: defaultFees.paymentPct, ...(readOnly ? { txFee: configuredFees.txFee } : {}) });
+  }, [defaultFees.paymentPct, readOnly, configuredFees.txFee]);
 
   const [rows, setRows] = useState<DayRow[]>(() => {
     const byDay = new Map(initialDays.map((d) => [d.day, d]));
@@ -309,8 +312,9 @@ export function PnlSheet({
           Pressupostos deste mês
         </span>
         {readOnly ? <PnlAgencyFees
-          year={year} month={month} feeFb={fees.feeFb} feeGoogle={fees.feeGoogle}
+          year={year} month={month} feeFb={configuredFees.feeFb} feeGoogle={configuredFees.feeGoogle}
           overrideFb={override?.agency_fee_fb ?? null} overrideGoogle={override?.agency_fee_google ?? null}
+          onChange={previewAgencyFees}
         /> : <><label className="flex items-center gap-2 text-sm text-muted-foreground">
           Agency Fee FB
           <PctCell value={fees.feeFb} onChange={(v) => updateFees({ feeFb: v })} />
