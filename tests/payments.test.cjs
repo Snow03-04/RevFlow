@@ -108,6 +108,12 @@ test("A store cost repair starts at that store's first order, while account repa
   await refreshCostDependents(db,"u",{storeId:"s"});
   assert.deepEqual(ranges,[{from:"2026-11-01",to:"2026-11-29",storeId:"s"}]);
   assert.deepEqual(months,["pnl:2026-11","roas:2026-11"]);
+  for(const phase of ["metrics","pnl","roas"]) {
+    ranges.length=0; months.length=0;
+    await refreshCostDependents(db,"u",{storeId:"s",months:["2026-11"],phase});
+    assert.equal(ranges.length,phase==="metrics"?1:0);
+    assert.deepEqual(months,phase==="metrics"?[]:[`${phase}:2026-11`]);
+  }
   ranges.length=0; months.length=0;
   await refreshCostDependents(db,"u",{});
   assert.equal(ranges.length,6);

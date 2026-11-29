@@ -12,6 +12,7 @@ import { syncSupplierCosts } from "./sync";
 import { supplierConnection, supplierConnections, removeSupplierConnection } from "./connection";
 import { supplierRates, supplierRowCurrency, supplierRowRate, supplierTotals } from "./currency";
 import type { Tables } from "@/types/database";
+import { planSupplierRefresh, runSupplierRefreshPhase, type SupplierRefreshPlan, type SupplierRefreshPhase } from "./refresh";
 
 export interface SupplierActionResult {
   ok: boolean;
@@ -22,6 +23,7 @@ export interface SupplierActionResult {
   paidTotal?: number | null;
   unpaidTotal?: number | null;
   unknownOrders?: number;
+  refreshPlan?: SupplierRefreshPlan;
 }
 
 export async function saveSupplierSheetUrl(
@@ -44,10 +46,10 @@ export async function saveSupplierSheetUrl(
     if (costs.errors.length)
       return { ok: false, error: costs.errors.join(" ") };
     try {
-      const result = await syncSupplierCosts(db, user.id, { url: trimmed, storeId, costs });
+      const result = await syncSupplierCosts(db, user.id, { url: trimmed, storeId, costs, refresh: false });
       for (const path of ["/supplier", "/costs", "/dashboard", "/products", "/pnl", "/roas", "/cogs-audit"])
         revalidatePath(path);
-      return { ok: true, ...result };
+      return { ok: true, ...result, refreshPlan: await planSupplierRefresh(db,user.id,storeId) };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Falha ao ligar a sheet à loja." };
     }
@@ -80,12 +82,23 @@ export async function applySupplierCosts(storeId?: string): Promise<SupplierActi
   if (!user) return { ok: false, error: "Não autenticado." };
   const db = await createClient();
   try {
-    const result = await syncSupplierCosts(db, user.id, { storeId });
+    const result = await syncSupplierCosts(db, user.id, { storeId, refresh: false });
     for (const path of ["/supplier", "/costs", "/cogs-audit", "/dashboard", "/products", "/pnl", "/roas"])
       revalidatePath(path);
-    return { ok: true, ...result };
+    return { ok: true, ...result, refreshPlan: await planSupplierRefresh(db,user.id,storeId) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : ((error as { message?: string })?.message ?? "Falha ao atualizar os custos.") };
+  }
+}
+export async function refreshSupplierCosts(plan: SupplierRefreshPlan, phase: SupplierRefreshPhase, month?: string): Promise<SupplierActionResult> {
+  const user=await getCurrentUser();
+  if(!user) return {ok:false,error:"Não autenticado."};
+  try {
+    await runSupplierRefreshPhase(await createClient(),user.id,plan,phase,month);
+    if(phase === "finish") for(const path of ["/supplier","/costs","/cogs-audit","/dashboard","/products","/pnl","/roas"]) revalidatePath(path);
+    return {ok:true};
+  } catch(error) {
+    return {ok:false,error:error instanceof Error ? error.message : "Não foi possível concluir o recálculo. Os custos foram mantidos."};
   }
 }
 export interface SupplierOrderRow {

@@ -12,7 +12,7 @@ import { todayYmd, ymdInTz } from "@/lib/date";
 export async function refreshCostDependents(
   db: SupabaseClient<Database>,
   userId: string,
-  opts: { storeId?: string; months?: string[]; dates?: string[]; sales?: boolean } = {},
+  opts: { storeId?: string; months?: string[]; dates?: string[]; sales?: boolean; phase?: "metrics" | "pnl" | "roas" } = {},
 ): Promise<void> {
   // A store repair must not replay months that only contain other stores.
   // Besides unnecessary reads, that can exhaust a server action before the
@@ -55,15 +55,15 @@ export async function refreshCostDependents(
     // settlement. Legacy pending imports without dates retain the full repair.
     const range = changedDays?.length ? { from: changedDays[0], to: changedDays.at(-1)! }
       : { from: `${prefix}-01`, to: last < to ? last : to };
-    await recomputeDailyMetrics(
+    if (!opts.phase || opts.phase === "metrics") await recomputeDailyMetrics(
       db,
       userId,
       range,
       { settings, storeId: opts.storeId },
     );
-    if (pnl.length)
+    if (pnl.length && (!opts.phase || opts.phase === "pnl"))
       await projectPnlMonth(db, userId, year, month, opts.sales ? { salesOnly: true } : { costsOnly: true });
-    if (roas.length)
+    if (roas.length && (!opts.phase || opts.phase === "roas"))
       await projectRoasMonth(db, userId, year, month, { costsOnly: true });
     if (++month > 12) {
       month = 1;

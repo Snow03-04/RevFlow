@@ -16,6 +16,7 @@ import {
 import {
   saveSupplierSheetUrl,
   applySupplierCosts,
+  refreshSupplierCosts,
   getSheetTabs,
   type SupplierData,
   type SupplierActionResult,
@@ -39,7 +40,7 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
   const [tabs, setTabs] = useState<SheetTab[]>([]);
   const [loadingTabs, startTabs] = useTransition();
 
-  const hasCosts = !!data?.url && (data.paidCount > 0 || data.unpaidCount > 0);
+  const hasCosts = !!data?.url && (data.paidCount > 0 || data.unpaidCount > 0 || !!data.outOfStockCount);
   const total = (data?.paidTotal ?? 0) + (data?.unpaidTotal ?? 0);
   const gid = url.match(/[#&?]gid=(\d+)/)?.[1] ?? "0";
 
@@ -69,14 +70,16 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
     setError(null);
     setMsg(null);
     startSave(async () => {
-      const r = await saveSupplierSheetUrl(url, storeId);
-      if (!r.ok) setError(r.error ?? "Falhou a gravar.");
-      else {
-        setMsg(url.trim() ? "Sheet ligada. Custos atualizados e sincronização automática ativa." : "Ligação removida.");
-        setComparisonVersion((v) => v + 1);
-        router.replace(`/supplier?store=${storeId}`);
-        router.refresh();
-      }
+      try {
+        const r = await finishRefresh(await saveSupplierSheetUrl(url, storeId));
+        if (!r.ok) setError(r.error ?? "Falhou a gravar.");
+        else {
+          setMsg(url.trim() ? "Sheet ligada. Custos atualizados e sincronização automática ativa." : "Ligação removida.");
+          setComparisonVersion((v) => v + 1);
+          router.replace(`/supplier?store=${storeId}`);
+          router.refresh();
+        }
+      } catch { setError("A atualização foi interrompida. Os custos guardados foram mantidos; tenta aplicar novamente."); }
     });
   }
 
@@ -84,14 +87,26 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
     setError(null);
     setApplied(null);
     startApply(async () => {
-      const r = await applySupplierCosts(storeId);
-      if (!r.ok) setError(r.error ?? "Falhou a aplicar.");
-      else {
-        setApplied(r);
-        setComparisonVersion((v) => v + 1);
-        router.refresh();
-      }
+      try {
+        const r = await finishRefresh(await applySupplierCosts(storeId));
+        if (!r.ok) setError(r.error ?? "Falhou a aplicar.");
+        else {
+          setApplied(r);
+          setComparisonVersion((v) => v + 1);
+          router.refresh();
+        }
+      } catch { setError("A atualização foi interrompida. Os custos guardados foram mantidos; tenta aplicar novamente."); }
     });
+  }
+
+  async function finishRefresh(result: SupplierActionResult): Promise<SupplierActionResult> {
+    if (!result.ok || !result.refreshPlan) return result;
+    for (const month of result.refreshPlan.months) for (const phase of ["metrics","pnl","roas"] as const) {
+      const next=await refreshSupplierCosts(result.refreshPlan,phase,month);
+      if(!next.ok) return next;
+    }
+    const done=await refreshSupplierCosts(result.refreshPlan,"finish");
+    return done.ok ? result : done;
   }
 
   return (
