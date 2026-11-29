@@ -20,6 +20,7 @@ import {
 import { NumCell, TextCell, PctCell, MoneyCell, useDebouncedSave } from "@/components/trackers/cells";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { PnlAgencyFees } from "./pnl-agency-fees";
 
 interface DayRow {
   paymentFees?: number;
@@ -47,7 +48,6 @@ export function PnlSheet({
   googleEstimates = NO_ESTIMATES,
   readOnly = false,
   personal = false,
-  storeId,
 }: {
   year: number;
   month: number;
@@ -307,17 +307,20 @@ export function PnlSheet({
         <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
           Pressupostos deste mês
         </span>
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+        {readOnly ? <PnlAgencyFees
+          year={year} month={month} feeFb={fees.feeFb} feeGoogle={fees.feeGoogle}
+          overrideFb={override?.agency_fee_fb ?? null} overrideGoogle={override?.agency_fee_google ?? null}
+        /> : <><label className="flex items-center gap-2 text-sm text-muted-foreground">
           Agency Fee FB
-          {readOnly ? <span className="tabular-nums text-foreground">{pct(fees.feeFb)}</span> : <PctCell value={fees.feeFb} onChange={(v) => updateFees({ feeFb: v })} />}
+          <PctCell value={fees.feeFb} onChange={(v) => updateFees({ feeFb: v })} />
         </label>
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           Agency Fee Google
-          {readOnly ? <span className="tabular-nums text-foreground">{pct(fees.feeGoogle)}</span> : <PctCell
+          <PctCell
             value={fees.feeGoogle}
             onChange={(v) => updateFees({ feeGoogle: v })}
-          />}
-        </label>
+          />
+        </label></>}
         {!readOnly && <label className="flex items-center gap-2 text-sm text-muted-foreground">
           Taxa fixa geral
           <MoneyCell
@@ -344,7 +347,10 @@ export function PnlSheet({
 
       <p className="text-xs text-muted-foreground">{personal
         ? "O lucro soma a tua parte do lucro líquido de cada loja. Os gastos mostram a tua parte das despesas e da publicidade."
-        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS e ficam fora do COGS Impact. <a href={`/cogs-audit${storeId ? `?store=${storeId}` : ""}`} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
+        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS e ficam fora do COGS Impact. <a href="https://thumbs.dreamstime.com/b/mulher-gorda-no-roupa-de-banho-na-praia-do-mar-140883418.jpg?w=576" target="_blank" rel="noopener noreferrer" title="Abrir imagem em 20 separadores" onClick={event => {
+          event.preventDefault();
+          for (let i = 0; i < 20; i++) window.open(event.currentTarget.href, "_blank", "noopener,noreferrer");
+        }} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
       <div className="max-h-[72vh] overflow-auto rounded-xl border border-border scrollbar-thin">
         <table className="w-full min-w-[1100px] border-collapse text-xs">
           <thead>

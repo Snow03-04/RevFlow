@@ -97,15 +97,17 @@ export function MoneyCell({
 export function PctCell({
   value,
   onChange,
+  step = "0.1",
 }: {
   value: number; // fraction
   onChange: (v: number) => void;
+  step?: string;
 }) {
   return (
     <div className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-1">
       <input
         type="number"
-        step="0.1"
+        step={step}
         value={+(value * 100).toFixed(2)}
         onChange={(e) =>
           onChange(e.target.value === "" ? 0 : parseFloat(e.target.value) / 100)

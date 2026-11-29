@@ -66,18 +66,22 @@ export async function savePnlMonthOverride(values: {
   month: number;
   agency_fee_fb: number | null;
   agency_fee_google: number | null;
-  transaction_fee: number | null;
+  transaction_fee?: number | null;
 }): Promise<SaveResult> {
   const user = await getCurrentUser();
   if (!user) return { ok: false, error: "Não autenticado." };
-  if (!Number.isInteger(values.year) || !Number.isInteger(values.month) || values.month < 1 || values.month > 12 ||
-    [values.agency_fee_fb, values.agency_fee_google, values.transaction_fee].some((v) => v != null && (!Number.isFinite(v) || v < 0)))
-    return { ok: false, error: "Mês ou taxas inválidos." };
+  const parsed = z.object({
+    year: z.number().int().min(2000).max(2100), month: z.number().int().min(1).max(12),
+    agency_fee_fb: z.number().finite().min(0).max(1).nullable(),
+    agency_fee_google: z.number().finite().min(0).max(1).nullable(),
+    transaction_fee: z.number().finite().min(0).nullable().optional(),
+  }).strict().safeParse(values);
+  if (!parsed.success) return { ok: false, error: "Mês ou taxas inválidos. As comissões devem estar entre 0% e 100%." };
   const supabase = await createClient();
   const { error } = await supabase
     .from("pnl_month_overrides")
     .upsert(
-      { user_id: user.id, ...values },
+      { ...parsed.data, user_id: user.id },
       { onConflict: "user_id,year,month" },
     );
   if (error) return { ok: false, error: error.message };

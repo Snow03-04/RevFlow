@@ -72,6 +72,15 @@ const item = (values = {}) => ({
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
 
+function renderPnlSheet(props) {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { AppRouterContext } = require("next/dist/shared/lib/app-router-context.shared-runtime");
+  const { PnlSheet } = require("../src/components/trackers/pnl-sheet.tsx");
+  return renderToStaticMarkup(React.createElement(AppRouterContext.Provider,
+    { value: { refresh() {} } }, React.createElement(PnlSheet, props)));
+}
+
 test("COGS Impact divides aggregate COGS by net revenue, including refunds and zero revenue", () => {
   const fees = { feeFb: 0, feeGoogle: 0, txFee: 0, paymentPct: 0 };
   const summary = summariseMonth(9, [
@@ -851,7 +860,7 @@ test("P&L page keeps the selected store across monthly and annual sheets, naviga
   close(monthly.props.initialDays[1].participation.profit, -4.4);
   const { renderToStaticMarkup } = require("react-dom/server");
   const React = require("react");
-  const html = renderToStaticMarkup(React.createElement(PnlSheet, monthly.props));
+  const html = renderPnlSheet(monthly.props);
   const footer = html.slice(html.indexOf("<tfoot>"));
   assert.match(footer, /€129\.10/);
   assert.match(footer, /3\.85x/); // full performance: 300 / (10 + 60 + 8)
@@ -874,9 +883,6 @@ test("P&L page keeps the selected store across monthly and annual sheets, naviga
 });
 
 test("P&L estimates affect daily costs, fees, profit, ROAS and cumulative totals without changing editable booked inputs", () => {
-  const React = require("react");
-  const { renderToStaticMarkup } = require("react-dom/server");
-  const { PnlSheet } = require("../src/components/trackers/pnl-sheet.tsx");
   const initialDays = [
     { day: 20, gross_revenue: 100, refunds: 0, cogs: 30, adspend_fb: 10, adspend_google: 0, orders: 1, notes: "keep" },
     { day: 24, gross_revenue: 500, refunds: 0, cogs: 150, adspend_fb: 20, adspend_google: 12, orders: 1 },
@@ -885,7 +891,7 @@ test("P&L estimates affect daily costs, fees, profit, ROAS and cumulative totals
   const estimates = pnlMonthGoogleEstimates({ "2026-09-24": 100, "2026-09-25": 5, "2026-08-24": 999, "2025-09-24": 999 }, 2026, 9);
   assert.deepEqual(estimates, { 24: 100, 25: 5 });
   const props = { year: 2026, month: 9, currency: "€", defaultFees: { feeFb: 0, feeGoogle: 0.1, txFee: 0, paymentPct: 0 }, override: null, initialDays };
-  const html = renderToStaticMarkup(React.createElement(PnlSheet, { ...props, googleEstimates: estimates }));
+  const html = renderPnlSheet({ ...props, googleEstimates: estimates });
   const row = (day) => html.match(new RegExp(`<tr[^>]*><td[^>]*>${day} · [\\s\\S]*?</tr>`))[0];
   assert.match(row("24"), />112\.00<\/span>/);
   assert.match(row("24"), /€11\.20/); // Google fee includes the estimated cost.
@@ -898,12 +904,13 @@ test("P&L estimates affect daily costs, fees, profit, ROAS and cumulative totals
   assert.match(footer, /€117\.00/);
   assert.match(footer, /€261\.30/);
   assert.deepEqual(initialDays, original);
-  const confirmed = renderToStaticMarkup(React.createElement(PnlSheet, props));
+  const confirmed = renderPnlSheet(props);
   assert.doesNotMatch(confirmed, />est\.</);
   assert.match(confirmed, /€376\.80/); // Estimates disappear when replaced by confirmed imports.
-  const storeSheet = renderToStaticMarkup(React.createElement(PnlSheet, { ...props, googleEstimates: estimates, readOnly: true }));
+  const storeSheet = renderPnlSheet({ ...props, googleEstimates: estimates, readOnly: true });
   assert.match(storeSheet, /€261\.30/);
-  assert.doesNotMatch(storeSheet, /<input|Notes|Guardado automaticamente|Atualizar valores importados/);
+  assert.doesNotMatch(storeSheet, /Notes|Guardado automaticamente|Atualizar valores importados/);
+  assert.equal((storeSheet.match(/<input/g) || []).length, 2); // Only the monthly agency fees are editable.
   assert.match(storeSheet, /Taxas Shopify incluídas automaticamente/);
 });
 
