@@ -6,11 +6,27 @@ import type { DateRange } from "@/types";
  * the correct day's revenue.
  */
 
+// Historical cost repairs format every invoice at least twice, then every
+// order again. Constructing ICU formatters per row consumes the edge worker's
+// CPU budget. Cache formatters (never dates or results), keeping DST exact.
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
+function dateFormatter(cache: Map<string, Intl.DateTimeFormat>, timeZone: string,
+  locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  let formatter = cache.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+    // Bound memory even if many accounts use different IANA aliases.
+    if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+    cache.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 /** yyyy-mm-dd for a given Date in the given IANA timezone. */
 export function ymdInTz(date: Date, timeZone: string): string {
   // en-CA gives ISO-ish yyyy-mm-dd.
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
+  return dateFormatter(dayFormatters, timeZone, "en-CA", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -215,8 +231,7 @@ export function eachDay(range: DateRange): string[] {
 
 /** Offset (ms) of `timeZone` from UTC at the given instant. */
 function tzOffsetMs(date: Date, timeZone: string): number {
-  const dtf = new Intl.DateTimeFormat("en-US", {
-    timeZone,
+  const dtf = dateFormatter(offsetFormatters, timeZone, "en-US", {
     hour12: false,
     year: "numeric",
     month: "2-digit",
