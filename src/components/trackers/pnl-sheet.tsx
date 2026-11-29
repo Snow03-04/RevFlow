@@ -48,6 +48,7 @@ export function PnlSheet({
   googleEstimates = NO_ESTIMATES,
   readOnly = false,
   personal = false,
+  storeId,
 }: {
   year: number;
   month: number;
@@ -347,10 +348,7 @@ export function PnlSheet({
 
       <p className="text-xs text-muted-foreground">{personal
         ? "O lucro soma a tua parte do lucro líquido de cada loja. Os gastos mostram a tua parte das despesas e da publicidade."
-        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS e ficam fora do COGS Impact. <a href="https://thumbs.dreamstime.com/b/mulher-gorda-no-roupa-de-banho-na-praia-do-mar-140883418.jpg?w=576" target="_blank" rel="noopener noreferrer" title="Abrir imagem em 20 separadores" onClick={event => {
-          event.preventDefault();
-          for (let i = 0; i < 20; i++) window.open(event.currentTarget.href, "_blank", "noopener,noreferrer");
-        }} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
+        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS e ficam fora do COGS Impact. <a href={`/cogs-audit${storeId ? `?store=${storeId}` : ""}`} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
       <div className="max-h-[72vh] overflow-auto rounded-xl border border-border scrollbar-thin">
         <table className="w-full min-w-[1100px] border-collapse text-xs">
           <thead>
