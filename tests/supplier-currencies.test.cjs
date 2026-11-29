@@ -21,6 +21,34 @@ const fixture = () => ({settings:[{user_id:'u', currency:'EUR', timezone:'UTC', 
   orders:[order(1,'25'),order(2,'26'),order(3,'27')], order_line_items:[item(1),item(2),item(3)],
   product_costs:[], order_supplier_costs:[]});
 
+test('Sheet export preserves text dollar quotes after numeric euro cells instead of treating them as unpriced', async t => {
+  // gviz infers a numeric column from the EUR cells and emits empty values
+  // for the later literal dollar strings. The ordinary CSV export keeps both.
+  const exported = 'order number,total cost(USD),payment status\n1033,€13.00,paid\n1034,$35.15,paid\n1035,$50,paid\n1036,$20.95,paid';
+  const inferred = 'order number,total cost(USD),payment status\n1033,€13.00,paid\n1034,,paid\n1035,,paid\n1036,,paid';
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (requested, options) => {
+    requests.push([String(requested), options.cache]);
+    return new Response(String(requested).includes('/export?') ? exported : inferred);
+  });
+  const costs = await sheet.fetchSupplierCosts(url);
+  assert.deepEqual(requests, [['https://docs.google.com/spreadsheets/d/test-sheet/export?format=csv&gid=7', 'no-store']]);
+  assert.equal(costs.byOrder.size, 4);
+  assert.deepEqual(costs.unpricedOrders, []);
+  assert.deepEqual([...costs.byOrder.values()].map(r => [r.cost, r.currency]),
+    [[13,'EUR'],[35.15,'USD'],[50,'USD'],[20.95,'USD']]);
+  assert.deepEqual(supplierTotals(costs, 'EUR', new Map([['EUR',1],['USD',0.9]])),
+    {paidTotal:108.49, unpaidTotal:0});
+});
+
+test('Unavailable exports do not fall back to a lossy query or turn missing prices into zero', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('Forbidden', {status:403}));
+  assert.equal(await sheet.fetchSupplierCosts(url), null);
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.mockImplementation(async () => new Response('<html>Sign in</html>'));
+  assert.equal(await sheet.fetchSupplierCosts(url), null);
+});
+
 test('The supplied mixed sheet layout retains each cell currency and payment status despite its USD header', () => {
   const costs = parseSupplierCsv(csv);
   assert.deepEqual(costs.errors, []);

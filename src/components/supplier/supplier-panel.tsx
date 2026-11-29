@@ -214,7 +214,9 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
         <p className="text-xs text-muted-foreground">
           O custo exato da sheet tem prioridade por encomenda, paga ou por
           pagar. As encomendas sem custo na sheet usam os custos configurados.
-          Os valores da sheet estão em {currency}.
+          {data?.mixedCurrencies
+            ? ` Cada encomenda mantém a moeda indicada na sheet; os totais são apresentados em ${currency}.`
+            : ` Os valores da sheet estão em ${currency}.`}
         </p>
         {!!data?.ignoredSummaryCount && <p className="text-xs text-muted-foreground">
           {data.ignoredSummaryCount} linhas de total ignoradas. Os totais a pagar resumem os custos das encomendas e não são somados novamente.

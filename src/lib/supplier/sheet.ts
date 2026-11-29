@@ -2,7 +2,7 @@ import "server-only";
 
 /**
  * Read a supplier cost sheet (a Google Sheet) as CSV. The sheet must be shared
- * "anyone with the link can view" — then the gviz endpoint returns it as CSV
+ * "anyone with the link can view" — then the export endpoint returns it as CSV
  * without any OAuth. Expected columns (header row, in any order):
  *   order  | cost            | states
  *   1017   | €12.70          | paid        (blank state = still to pay)
@@ -108,7 +108,10 @@ export async function fetchSupplierCosts(
   const ref = parseSheetRef(url);
   if (!ref) return null;
 
-  const csvUrl = `https://docs.google.com/spreadsheets/d/${ref.id}/gviz/tq?tqx=out:csv&gid=${ref.gid}`;
+  // Export the displayed cell values, including currency symbols. The gviz
+  // query endpoint infers one type per column and drops minority text values
+  // (e.g. "$35.15" after numeric EUR cells), making real quotes look blank.
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${ref.id}/export?format=csv&gid=${ref.gid}`;
   let text: string;
   try {
     const res = await fetch(csvUrl, {
