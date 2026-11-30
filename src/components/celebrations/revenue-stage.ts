@@ -10,7 +10,7 @@ const CSS = `
 .rf-celebration-kicker{font-size:10px;letter-spacing:.36em;font-weight:650;text-transform:uppercase;color:var(--rf-color);display:flex;align-items:center;gap:16px}
 .rf-celebration-kicker:before,.rf-celebration-kicker:after{content:"";display:block;width:clamp(18px,5vw,66px);height:1px;background:linear-gradient(90deg,transparent,var(--rf-color))}
 .rf-celebration-kicker:after{transform:rotate(180deg)}
-.rf-celebration-value{display:flex;align-items:baseline;gap:.1em;max-width:100%;font-size:min(var(--rf-number-width,22vw),360px,42vh);font-weight:900;line-height:1.08;letter-spacing:-.045em;font-variant-numeric:tabular-nums;background:linear-gradient(115deg,var(--rf-color) 12%,var(--rf-highlight) 30%,var(--rf-color) 47%,var(--rf-highlight) 61%,var(--rf-color) 82%);background-size:220% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-stroke:clamp(.8px,.012em,3.6px) var(--rf-color);text-shadow:none;filter:drop-shadow(0 0 5px #ffffffb3) drop-shadow(0 0 22px var(--rf-glow)) drop-shadow(0 0 64px var(--rf-glow));white-space:nowrap;animation:rf-value-glow 3.2s ease-in-out 5,rf-value-shine 3.8s ease-in-out 4}
+.rf-celebration-value{display:flex;align-items:baseline;gap:.1em;max-width:100%;font-size:min(var(--rf-number-width,22vw),360px,42vh);font-weight:900;line-height:1.08;letter-spacing:-.045em;font-variant-numeric:tabular-nums;background:linear-gradient(115deg,var(--rf-color) 12%,var(--rf-highlight) 30%,var(--rf-color) 47%,var(--rf-highlight) 61%,var(--rf-color) 82%);background-size:220% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-stroke:clamp(.8px,.012em,3.6px) var(--rf-highlight);text-shadow:none;filter:drop-shadow(0 0 var(--rf-white-glow) #ffffffb3) drop-shadow(0 0 var(--rf-near-glow) var(--rf-glow)) drop-shadow(0 0 var(--rf-far-glow) var(--rf-glow));white-space:nowrap;animation:rf-value-glow 3.2s ease-in-out 8,rf-value-shine 3.8s ease-in-out 7}
 .rf-celebration-value small{font-size:.28em;letter-spacing:-.03em;font-weight:600;-webkit-text-stroke:0}
 .rf-celebration-copy p{margin:0;font-size:12px;font-weight:450;letter-spacing:.13em;color:#dbe4f0}
 .rf-celebration-sound{position:absolute;bottom:max(28px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);pointer-events:auto;display:flex;gap:8px;align-items:center;border:1px solid #ffffff18;border-radius:999px;background:#07101ad9;color:#cbd9e8;padding:8px 13px;font:500 10px Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.06em;cursor:pointer;animation:rf-soft var(--rf-duration) both}
@@ -19,7 +19,7 @@ const CSS = `
 .rf-celebration.private .rf-celebration-value{font-size:clamp(36px,7vw,92px);font-weight:650;letter-spacing:-.04em;-webkit-text-stroke:0;animation:none;filter:none}
 .rf-celebration.reduced .rf-celebration-copy,.rf-celebration.reduced .rf-celebration-shade{animation:rf-soft var(--rf-duration) both}
 .rf-celebration.reduced .rf-celebration-value{animation:none}
-@keyframes rf-value-glow{0%,100%{filter:drop-shadow(0 0 5px #ffffffb3) drop-shadow(0 0 22px var(--rf-glow)) drop-shadow(0 0 64px var(--rf-glow))}50%{filter:drop-shadow(0 0 8px #ffffffcc) drop-shadow(0 0 32px var(--rf-glow)) drop-shadow(0 0 90px var(--rf-glow))}}
+@keyframes rf-value-glow{0%,100%{filter:drop-shadow(0 0 var(--rf-white-glow) #ffffffb3) drop-shadow(0 0 var(--rf-near-glow) var(--rf-glow)) drop-shadow(0 0 var(--rf-far-glow) var(--rf-glow))}50%{filter:drop-shadow(0 0 calc(var(--rf-white-glow)*1.4) #ffffffcc) drop-shadow(0 0 calc(var(--rf-near-glow)*1.3) var(--rf-glow)) drop-shadow(0 0 calc(var(--rf-far-glow)*1.25) var(--rf-glow))}}
 @keyframes rf-value-shine{0%,100%{background-position:100% 50%}50%{background-position:0% 50%}}
 @keyframes rf-arrive{0%,2%{opacity:0;transform:translateY(12px) scale(.94);filter:blur(12px)}12%,84%{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}100%{opacity:0;transform:translateY(-6px) scale(1.015);filter:blur(5px)}}
 @keyframes rf-veil{0%,100%{opacity:0}12%,84%{opacity:1}}
@@ -29,7 +29,7 @@ const CSS = `
 `;
 // One progressively warmer tone for every thousand. Use the amount, not the effect's
 // energy: the smaller celebrations after 10k must stay gold as revenue keeps growing.
-const GOLD_STEPS = ["#ffffff", "#fff9ed", "#fff2d8", "#ffebc3", "#ffe3a8", "#ffdc8e", "#ffd475", "#ffcc5c", "#ffc444", "#ffbd2e"];
+const GOLD_STEPS = ["#ffffff", "#fffdf5", "#fff9e9", "#fff4db", "#f3ddb3", "#f2dcb2", "#efd7a6", "#ecd29f", "#e8cd99", "#e4c795"];
 type Moment = { milestone: RevenueMilestone; currency: string; caption: string };
 
 /** A finite, local-only overlay shared by the dashboard and the globe's shadow root. */
@@ -98,12 +98,18 @@ export function createRevenueStage(parent: HTMLElement, options: {
     const { milestone } = active;
     const energy = milestone.energy;
     const goldStep = Math.min(9, Math.max(0, Math.floor(milestone.amount / 1000) - 1));
-    const color = GOLD_STEPS[goldStep];
-    const highlight = `#ff${Math.round(255 - goldStep / 9 * 15).toString(16)}${Math.round(255 - goldStep / 9 * 65).toString(16)}`;
+    // Champagne gold with white reflections, not flat yellow. Continue warming after 10k
+    // without resetting at minor milestones, and bound the glow at very large totals.
+    const beyondTen = 1 - Math.exp(-Math.max(0, milestone.amount / 1000 - 10) / 30);
+    const color = beyondTen === 0 ? GOLD_STEPS[goldStep] : "#" + [228, 199, 149].map((channel, i) => Math.round(channel + ([212, 177, 111][i] - channel) * beyondTen).toString(16).padStart(2, "0")).join("");
+    const brilliance = 1 - Math.exp(-Math.max(0, milestone.amount / 1000 - 1) / 9);
     const duration = revenueCelebrationDuration(milestone, reduced.matches);
     layer.style.setProperty("--rf-color", color);
-    layer.style.setProperty("--rf-highlight", highlight);
-    layer.style.setProperty("--rf-glow", `${color}b3`);
+    layer.style.setProperty("--rf-highlight", goldStep === 0 ? "#ffffff" : "#fffdf5");
+    layer.style.setProperty("--rf-glow", `${color}${Math.round(140 + brilliance * 80).toString(16)}`);
+    layer.style.setProperty("--rf-white-glow", `${(5 + brilliance * 5).toFixed(2)}px`);
+    layer.style.setProperty("--rf-near-glow", `${(22 + brilliance * 22).toFixed(2)}px`);
+    layer.style.setProperty("--rf-far-glow", `${(64 + brilliance * 66).toFixed(2)}px`);
     layer.style.setProperty("--rf-duration", `${duration}ms`);
     layer.classList.toggle("reduced", reduced.matches);
     // Restart the finite CSS animation when consecutive milestones are queued.
@@ -112,7 +118,7 @@ export function createRevenueStage(parent: HTMLElement, options: {
     copy.style.animation = shade.style.animation = soundButton.style.animation = value.style.animation = "";
     privacy();
     options.onStart?.(milestone, color);
-    if (!options.privateNumbers()) audio.play();
+    if (!options.privateNumbers()) audio.play(milestone);
     if (!reduced.matches && ctx) draw(duration, energy, color);
     timer = window.setTimeout(next, duration);
   }

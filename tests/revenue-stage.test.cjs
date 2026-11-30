@@ -76,7 +76,7 @@ test("headline celebrations hold their full longer duration and leave no visible
   const stage = createRevenueStage(f.doc.body, { privateNumbers: () => false });
   stage.show([revenueMilestone(10000)], "EUR");
   const layer = f.doc.body.children[0];
-  assert.equal(layer.style["--rf-duration"], "14200ms");
+  assert.equal(layer.style["--rf-duration"], "15000ms");
   const finish = [...f.timers.values()][0]; finish();
   assert.equal(layer.hidden, true); assert.equal(f.timers.size, 0);
   assert.equal(layer.children[3].textContent, "REVFLOW · MARCO DO DIA");
@@ -100,5 +100,21 @@ test("private milestones are silent and hiding a visible milestone immediately s
   assert.equal(playing, false); assert.equal(layer.children[4].hidden, true);
   assert.doesNotMatch(layer.children[3].textContent, /\d|€/);
   hidden = false; stage.privacy(); assert.equal(plays, 1, "unhiding never replays an old celebration");
+  stage.destroy();
+});
+
+test("each thousand warms the white headline towards champagne gold and increases glow, including after 10k", t => {
+  const f = setup(t), stage = createRevenueStage(f.doc.body, { privateNumbers: () => false });
+  let previousGlow = 0, previousBlue = 256;
+  for (let amount = 1000; amount <= 20000; amount += 1000) {
+    stage.cancel(); stage.show([revenueMilestone(amount)], "EUR");
+    const style = f.doc.body.children[0].style, color = style["--rf-color"];
+    const glow = parseFloat(style["--rf-far-glow"]), blue = parseInt(color.slice(5), 16);
+    if (amount === 1000) assert.equal(color, "#ffffff");
+    assert.ok(blue < previousBlue, `gold progresses at ${amount}`);
+    assert.ok(glow > previousGlow, `glow progresses at ${amount}`);
+    assert.ok(glow <= 130);
+    previousGlow = glow; previousBlue = blue;
+  }
   stage.destroy();
 });
