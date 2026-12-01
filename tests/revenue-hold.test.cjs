@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { createPresentationHold } = require("../src/lib/live/presentation-hold.ts");
 const { liveSalesTotals, REPORT_LAG_MS } = require("../src/lib/live/sales.ts");
 const { revenueMilestone, prevailingMilestones, nextRevenueScene, createRevenueMilestoneTracker } = require("../src/lib/revenue-milestones.ts");
-const { revenueCelebrationScore, revenueCelebrationDuration, revenueCelebrationTrack } = require("../src/components/celebrations/revenue-audio.ts");
+const { revenueCelebrationScore, revenueCelebrationDuration, revenueCelebrationTrack, revenueIntroPlayed } = require("../src/components/celebrations/revenue-audio.ts");
 
 const picture = (rev) => ({ rev, byStore: { a: { rev, n: 1 } }, roas: 3, aov: 50 });
 
@@ -84,7 +84,14 @@ test("opening the page on a high total celebrates nothing, and a replay never to
 
 test("each cinematic amount appears on its bar of the music", () => {
   // 5 000: eight seconds of lead-in, then BRRR starts on the reveal itself
-  assert.deepEqual(revenueCelebrationScore(revenueMilestone(5000)), { ...revenueCelebrationTrack(revenueMilestone(5000)), lead: 8, reveal: 8 });
+  const five = revenueCelebrationScore(revenueMilestone(5000));
+  assert.deepEqual({ ...five, intro: undefined }, { ...revenueCelebrationTrack(revenueMilestone(5000)), lead: 8, reveal: 8, intro: undefined });
+  // …and those eight seconds are not silent: the end of the same clip, slowed and muffled, comes up to speed and is cut a breath before the bar
+  assert.ok(five.intro, "the 5 000 has a way into its clip");
+  assert.equal(five.intro.level[0][1], 0); assert.equal(five.intro.level.at(-1)[1], 0); assert.ok(five.intro.level.at(-1)[0] < five.lead);
+  assert.ok(five.intro.from + revenueIntroPlayed(five.intro, five.lead) <= five.seconds, "it never runs past the end of the clip");
+  assert.ok(Math.abs(revenueIntroPlayed(five.intro, 4.6) - 4.6 * 0.87) < 1e-9); assert.ok(Math.abs(revenueIntroPlayed(five.intro, 8) - (4.6 * 0.87 + 3.4)) < 1e-9);
+  assert.equal(revenueCelebrationScore(revenueMilestone(5000), false).intro, undefined);
   assert.equal(revenueCelebrationDuration(revenueMilestone(5000), false, true), 21_000);
   // 10 000: Happy Nation 00:57–01:30, the amount at 01:17 = 20 s into the clip
   const ten = revenueCelebrationScore(revenueMilestone(10000));

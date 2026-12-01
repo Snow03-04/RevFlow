@@ -35,15 +35,65 @@ export function revenueCelebrationTrack(milestone: RevenueMilestone): { url: str
 /**
  * Where a celebration's music sits on its timeline (seconds from its first frame):
  * `lead` runs before the clip starts and `reveal` is when the amount appears.
- *   5 000  — eight seconds of awakening, then BRRR starts on the reveal itself.
+ *   5 000  — eight seconds of awakening, then BRRR starts on the reveal itself. Those eight seconds are not
+ *            silent: the same recording is already playing somewhere, heard from inside sleep (`intro`).
  *   10 000 — Happy Nation from the first crack; the amount lands 20 s in (01:17 of the song).
  *   20 000 — Burn This Shit Down from the first flame; the amount lands 54 s in (00:58).
  * Without the cinematic sequence (reduced motion, no WebGL) the amount simply opens the clip.
  */
-export type RevenueScore = { url: string; seconds: number; full?: boolean; lead: number; reveal: number };
+export type RevenueScore = { url: string; seconds: number; full?: boolean; lead: number; reveal: number; intro?: RevenueIntro };
+/**
+ * A way into a clip before its first bar: the clip itself, heard from far off. Every list is [second of the
+ * celebration, value]. `from` is the second of the clip it starts at; `rate` how fast it plays (1 = as recorded);
+ * `tone` the highest pitch that gets through (Hz); `level` how loud (1 = the clip's own level); `room` how much of
+ * it is echo (0–1).
+ */
+export type RevenueIntro = { from: number; rate: [number, number][]; tone: [number, number][]; level: [number, number][]; room: [number, number][] };
+/**
+ * 5 000 — waking up in the boat. The music is playing before you are awake: slowed, muffled, mostly echo. It
+ * comes up to speed and clears as the sleep leaves the eyes, and it follows the eyelids of cinematic/boat.js —
+ * a little clearer at each flutter (1.72 s, 2.85 s), open at 3.85 s, dulled for the length of the blink at 5.9 s.
+ * A breath before the amount it is cut dead; then the clip starts, whole, on the reveal.
+ * (It plays the end of the clip, placed so that its beat runs on into the first bar: a beat at 7.79 s, the bar at 8.11 s.)
+ */
+const BOAT_WAKE: RevenueIntro = {
+  from: 5.361,
+  rate: [[0, .74], [4.6, 1]],
+  tone: [[0, 600], [1.25, 700], [1.72, 1300], [2.2, 800], [2.85, 2000], [3.2, 1200], [3.85, 3400], [4.6, 5600], [5.82, 7000], [5.95, 1100], [6.1, 8000], [7.6, 14000], [7.72, 14000], [7.94, 320]],
+  // (it stays well under the clip itself, so that the first bar still arrives as a blow)
+  level: [[0, 0], [.5, .26], [1.4, .32], [4.6, .4], [7.2, .5], [7.72, .52], [7.94, 0]],
+  room: [[0, .9], [3.85, .6], [5.6, .22], [7.72, .12]],
+};
+/** A large empty room, as an impulse to echo through: made once for each audio device. */
+const rooms = new WeakMap<BaseAudioContext, AudioBuffer>();
+function roomOf(context: BaseAudioContext): AudioBuffer {
+  let room = rooms.get(context);
+  if (!room) {
+    const rate = context.sampleRate, length = Math.floor(rate * 2.4);
+    room = context.createBuffer(2, length, rate);
+    for (let channel = 0; channel < 2; channel++) {
+      const data = room.getChannelData(channel); let seed = 1234567 + channel * 7919, soft = 0;
+      for (let i = 0; i < length; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; const t = i / rate; soft += (seed / 2147483648 - 1 - soft) * .22; data[i] = soft * Math.exp(-t / .55) * (1 - Math.exp(-t / .004)); }
+    }
+    rooms.set(context, room);
+  }
+  return room;
+}
+/** How much of the clip an intro has played by second `t` of the celebration (its speed is not constant). */
+export function revenueIntroPlayed(intro: RevenueIntro, t: number): number {
+  let played = 0; const keys = intro.rate;
+  for (let i = 0; i < keys.length; i++) {
+    const [t0, r0] = keys[i], next = keys[i + 1];
+    if (t <= t0) break;
+    if (!next) { played += (t - t0) * r0; break; }
+    const t1 = Math.min(t, next[0]), r1 = r0 + (next[1] - r0) * ((t1 - t0) / (next[0] - t0));
+    played += (t1 - t0) * (r0 + r1) / 2;
+  }
+  return played;
+}
 export function revenueCelebrationScore(milestone: RevenueMilestone, cinematic = !!milestone.scene): RevenueScore {
   const track = revenueCelebrationTrack(milestone);
-  if (cinematic && milestone.scene === "boat") return { ...track, lead: 8, reveal: 8 };
+  if (cinematic && milestone.scene === "boat") return { ...track, lead: 8, reveal: 8, intro: BOAT_WAKE };
   if (cinematic && milestone.scene === "city") return { ...track, lead: 0, reveal: 20 };
   if (cinematic && milestone.scene === "forest") return { ...track, lead: 0, reveal: 54 };
   return { ...track, lead: 0, reveal: 0 };
@@ -196,8 +246,8 @@ export function createRevenueAudio(onPreference: (enabled: boolean) => void = ()
       // a context that was just created needs a moment to start running
       if (ctx && ctx.state !== "running" && allowed()) await Promise.race([ctx.resume().catch(() => {}), new Promise(resolve => window.setTimeout(resolve, 250))]);
       const current = playback, score = revenueCelebrationScore(milestone, !!options.cinematic);
-      // Decode before the first frame when the music opens the sequence; a lead-in leaves time.
-      if (allowed() && ctx?.state === "running" && score.lead < 2) {
+      // Decode before the first frame when the music opens the sequence (its first bar, or a way into it); a silent lead-in leaves time.
+      if (allowed() && ctx?.state === "running" && (score.lead < 2 || score.intro)) {
         await Promise.race([loadMusic(score.url), new Promise(resolve => window.setTimeout(resolve, options.waitMs ?? 3500))]);
       }
       const context = ctx?.state === "running" ? ctx : null;
@@ -206,7 +256,7 @@ export function createRevenueAudio(onPreference: (enabled: boolean) => void = ()
       let anchor: { context: AudioContext; at: number } | null = null;
       const origin = performance.now() / 1000 + (context ? .14 : 0);
       let musicGain: GainNode | null = null, effectsGain: GainNode | null = null, clip: AudioBufferSourceNode | null = null;
-      let starting = false, ended = false;
+      let starting = false, ended = false, led = false;
       const cues: { at: number; sound: RevenueSamples; gain: number; pan: number; buffer: AudioBuffer | null; started: boolean }[] = [];
       const delay = (context: AudioContext) => Math.min(.25, Math.max(0, (context.outputLatency || context.baseLatency || 0)));
       const now = () => anchor && anchor.context.state === "running" ? anchor.context.currentTime - anchor.at - delay(anchor.context) : performance.now() / 1000 - origin;
@@ -255,6 +305,29 @@ export function createRevenueAudio(onPreference: (enabled: boolean) => void = ()
           } catch { /* the picture goes on without this sound */ }
         }
       }
+      /** The way into the clip: placed on the timeline from its first second, or joined where the picture already is. */
+      function startIntro(context: AudioContext, buffer: AudioBuffer, intro: RevenueIntro) {
+        if (led) return;
+        led = true;
+        const zero = anchor!.at, here = context.currentTime + .01 - zero, until = score.lead;
+        if (here >= until - .3) return;
+        try {
+          const node = context.createBufferSource(), tone = context.createBiquadFilter(), dry = context.createGain(), wet = context.createGain(), room = context.createConvolver(), out = context.createGain();
+          const follow = (param: AudioParam, keys: [number, number][], steady: boolean) => {
+            param.setValueAtTime(keys[0][1], Math.max(0, zero + keys[0][0]));
+            for (let i = 1; i < keys.length; i++) { const at = Math.max(0, zero + keys[i][0]); if (steady) param.linearRampToValueAtTime(keys[i][1], at); else param.exponentialRampToValueAtTime(Math.max(1e-4, keys[i][1]), at); }
+          };
+          node.buffer = buffer; tone.type = "lowpass"; tone.Q.value = .7; room.buffer = roomOf(context);
+          follow(node.playbackRate, intro.rate, true); follow(tone.frequency, intro.tone, false); follow(out.gain, intro.level, true);
+          follow(wet.gain, intro.room.map(([at, share]) => [at, share * .9]), true); follow(dry.gain, intro.room.map(([at, share]) => [at, 1 - share * .75]), true);
+          node.connect(tone); tone.connect(dry).connect(out); tone.connect(room).connect(wet).connect(out); out.connect(musicGain!);
+          const parts: AudioNode[] = [tone, dry, wet, room, out], entry = { node, out: parts };
+          node.onended = () => { node.disconnect(); for (const part of parts) part.disconnect(); effects = effects.filter(effect => effect !== entry); };
+          effects.push(entry);
+          const from = Math.min(Math.max(0, intro.from + revenueIntroPlayed(intro, Math.max(0, here))), Math.max(0, buffer.duration - .05));
+          node.start(here > 0 ? context.currentTime + .01 : zero, from); node.stop(zero + until);
+        } catch { /* the first bar still lands where it should */ }
+      }
       async function startMusic() {
         if (!audible() || starting || clip) return;
         const context = ctx;
@@ -265,6 +338,7 @@ export function createRevenueAudio(onPreference: (enabled: boolean) => void = ()
         starting = false;
         if (!buffer || !audible() || clip || context.state !== "running") return;
         const seconds = score.full ? buffer.duration : Math.min(score.seconds, buffer.duration);
+        if (score.intro) startIntro(context, buffer, score.intro);
         // Timeline second T leaves the speakers when scheduled at anchor + T. Too late for the
         // first bar (slow file, sound switched on halfway): join where the picture already is.
         const offset = Math.max(0, context.currentTime + .01 - (anchor!.at + score.lead));
