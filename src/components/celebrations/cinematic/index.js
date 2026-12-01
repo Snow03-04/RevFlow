@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { createFilm } from "./film";
 
-const LOADERS = { podium: () => import("./podium"), boat: () => import("./boat"), city: () => import("./city"), forest: () => import("./forest"), lab: () => import("./lab") };
+const LOADERS = { podium: () => import("./podium"), boat: () => import("./boat"), city: () => import("./city"), forest: () => import("./forest"), lab: () => import("./lab"), studio: () => import("./studio") };
 const blank = new THREE.Camera();
 
 export function createCinema(canvas) {

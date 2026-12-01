@@ -1,6 +1,6 @@
 // What the 10 000 and 20 000 sequences do to the interface that is really on screen: its panels
-// crack and fall apart as glass (and with them the glass of the screen itself), or burn away from
-// the bottom up.
+// crack and fall apart as glass (and with them the glass of the screen itself), or catch fire from
+// sparks and burn away as paper does: from holes that spread, edged in ember.
 //
 // Nothing is destroyed. The panels are hidden behind copies of themselves (the shards) or masked,
 // and `restore()` removes every trace: the live view underneath kept updating all along.
@@ -245,51 +245,118 @@ export function createShatter(host, { impacts, shatter, seed = 7 }) {
   };
 }
 
+/** How many panels, and how many seats of fire on each, the shader of the burning page can follow. */
+export const BURN_PANELS = 14, BURN_SEATS = 6;
+
 /**
- * Burn the host's panels. Fire starts at the outer bottom corners and spreads inwards; each
- * panel is eaten from the bottom up and is gone by `span` seconds. `apply(t)` masks the real
- * panels for that second and returns [x, y, w, h, progress] per panel (CSS pixels) for the
- * shader that draws the flames over them.
+ * Burn the host's panels as paper burns. A spark comes up out of a bottom corner of the screen and
+ * lands on the nearest panel; where it lands the panel scorches, chars, and a hole opens that
+ * spreads, ragged, edged in ember. Sparks thrown off that fire light the next panel, and the next,
+ * until by `span` seconds there is nothing left.
+ *
+ * `apply(t)` cuts the real panels for that second (round holes: the shader lays the ragged char
+ * over their edge, so no circle is ever seen) and returns, per panel, what the shader needs:
+ * `{ x, y, w, h, ragged, lit, seats: [[x, y, radius, caughtAt, fromX, fromY, arc], …] }` in CSS pixels.
  */
-export function createBurn(host, { span = 5, each = 2.4 } = {}) {
-  const panels = host.panels().filter((el) => !el.closest?.(".rf-shards")).map((el) => ({ el, box: el.getBoundingClientRect() })).filter((p) => p.box.width > 4 && p.box.height > 4);
-  const W = window.innerWidth, H = window.innerHeight;
-  const far = panels.reduce((m, p) => Math.max(m, Math.min(Math.hypot(p.box.left, H - p.box.bottom), Math.hypot(W - p.box.right, H - p.box.bottom))), 1);
+// To the browser the cut in a panel is the same thing from before the fire starts until the page is put back: six round
+// holes and one filter of four steps. Only the numbers in them change. (The first time a panel is given a real mask, or a
+// filter of another kind, the browser takes a fifth of a second to set that panel apart — the picture stood still for it,
+// once per panel, in the middle of the fire.)
+const CUT_PROPS = ["-webkit-mask-image", "mask-image", "-webkit-mask-composite", "mask-composite", "-webkit-mask-repeat", "mask-repeat"];
+const PARKED = "radial-gradient(circle at -9999px -9999px,transparent 0px,#000 1px)";
+const UNTOUCHED = new WeakMap();
+/** Cut `holes` (up to BURN_SEATS round ones) in a panel and brown it by `heat` (0–1). With no holes and no heat it looks as it did. */
+function cut(el, holes, heat) {
+  if (!UNTOUCHED.has(el)) UNTOUCHED.set(el, { props: CUT_PROPS.map((name) => el.style.getPropertyValue(name)), filter: el.style.filter, opacity: el.style.opacity });
+  const mask = Array.from({ length: BURN_SEATS }, (_, i) => holes[i] || PARKED).join(",");
+  el.style.setProperty("-webkit-mask-image", mask); el.style.setProperty("mask-image", mask);
+  el.style.setProperty("-webkit-mask-repeat", "no-repeat"); el.style.setProperty("mask-repeat", "no-repeat");
+  el.style.setProperty("-webkit-mask-composite", "source-in"); el.style.setProperty("mask-composite", "intersect");
+  // the heat reaches a panel before the flames do: it yellows, then browns
+  el.style.filter = `sepia(${(heat * 0.85).toFixed(2)}) saturate(${(1 + heat * 0.9).toFixed(2)}) hue-rotate(${(-16 * heat).toFixed(1)}deg) brightness(${(1 + 0.12 * Math.sin(heat * Math.PI) - heat * 0.22).toFixed(2)})`;
+}
+/** Put a panel back exactly as it was before the first cut. */
+function mend(el) {
+  const was = UNTOUCHED.get(el); if (!was) return;
+  UNTOUCHED.delete(el); el.style.filter = was.filter; el.style.opacity = was.opacity;
+  CUT_PROPS.forEach((name, i) => { if (was.props[i]) el.style.setProperty(name, was.props[i]); else el.style.removeProperty(name); });
+}
+/**
+ * Long before a fire (while its scene is being built): give every panel its cut, still whole. Nothing changes to the eye,
+ * and the browser has every panel set apart by the time anything burns. `release()` puts them back.
+ */
+export function primeBurn(host) {
+  const panels = host.panels().filter((el) => !el.closest?.(".rf-shards"));
+  for (const el of panels) cut(el, [], 0);
+  return { release() { for (const el of panels) mend(el); } };
+}
+export function createBurn(host, { span = 5, each = 2.4, seed = 11 } = {}) {
+  const r = rng(seed), W = window.innerWidth, H = window.innerHeight;
+  const panels = host.panels().filter((el) => !el.closest?.(".rf-shards")).map((el) => ({ el, box: el.getBoundingClientRect() })).filter((p) => p.box.width > 4 && p.box.height > 4).slice(0, BURN_PANELS);
+  const corner = (p) => Math.min(Math.hypot(p.box.left, H - p.box.bottom), Math.hypot(W - p.box.right, H - p.box.bottom));
+  const far = panels.reduce((m, p) => Math.max(m, corner(p)), 1), FLIGHT = 0.6;
   for (const p of panels) {
-    const d = Math.min(Math.hypot(p.box.left, H - p.box.bottom), Math.hypot(W - p.box.right, H - p.box.bottom));
-    p.start = (d / far) * Math.max(0, span - each - 0.15);
-    p.saved = { mask: p.el.style.getPropertyValue("-webkit-mask-image"), mask2: p.el.style.getPropertyValue("mask-image"), filter: p.el.style.filter, visibility: p.el.style.visibility };
-    p.last = -1;
+    p.start = FLIGHT * 0.75 + (corner(p) / far) * Math.max(0, span - each - FLIGHT * 0.75 - 0.15);
+    p.last = ""; cut(p.el, [], 0);
   }
+  // each panel in the order it catches: the fire of one throws the spark that lights the next
+  const order = [...panels].sort((a, b) => a.start - b.start);
+  order.forEach((p, n) => {
+    const { left, top, width: w, height: h } = p.box, cx = left + w / 2, cy = top + h / 2;
+    // how ragged its burning edge is: finer on a small card than on a tall list
+    p.ragged = clamp(Math.min(w, h) * 0.15, 6, 17);
+    // where its sparks come from: the nearer bottom corner of the screen for the first ones, then a panel already alight
+    const lit = order.slice(Math.max(0, n - 3), n).sort((a, b) => Math.hypot(a.box.left + a.box.width / 2 - cx, a.box.top + a.box.height / 2 - cy) - Math.hypot(b.box.left + b.box.width / 2 - cx, b.box.top + b.box.height / 2 - cy))[0];
+    const source = n < 2 || !lit ? [cx < W / 2 ? -30 : W + 30, H + 40] : [lit.box.left + lit.box.width * (0.3 + r() * 0.4), lit.box.top + lit.box.height * (0.3 + r() * 0.4)];
+    const seats = clamp(Math.round((w * h) / 9000) + 1, 2, BURN_SEATS), towards = Math.atan2(source[1] - cy, source[0] - cx);
+    const corners = (x, y) => Math.max(Math.hypot(x - left, y - top), Math.hypot(left + w - x, y - top), Math.hypot(x - left, top + h - y), Math.hypot(left + w - x, top + h - y));
+    // the first seat is where the spark lands, near the edge that faces where it came from: that one will take the whole panel
+    const x0 = clamp(cx + Math.cos(towards) * w * 0.34 + (r() - 0.5) * w * 0.2, left + 6, left + w - 6), y0 = clamp(cy + Math.sin(towards) * h * 0.34 + (r() - 0.5) * h * 0.2, top + 5, top + h - 5), reach0 = corners(x0, y0) + p.ragged * 1.4;
+    p.seats = [{ x: x0, y: y0, reach: reach0, at: p.start, from: source, arc: 40 + r() * 90 + Math.hypot(source[0] - x0, source[1] - y0) * 0.16 }];
+    // the others are where the fire jumps ahead of itself: each catches a little before the front would have reached it,
+    // and bulges out of it, so the edge that advances is never a circle
+    const long = w >= h;
+    for (let j = 1; j < BURN_SEATS; j++) {
+      if (j >= seats) { p.seats.push(null); continue; }
+      const u = (j - 0.5 + (r() - 0.5) * 0.7) / (seats - 1), v = 0.18 + r() * 0.64, x = left + w * (long ? clamp(u, 0.06, 0.94) : v), y = top + h * (long ? v : clamp(u, 0.06, 0.94));
+      const away = Math.hypot(x - x0, y - y0), at = p.start + each * clamp(0.07 + 0.45 * (away / reach0) + (r() - 0.5) * 0.1, 0.06, 0.6);
+      p.seats.push({ x, y, reach: Math.min(w, h) * (0.5 + r() * 0.5) + away * 0.25, at, from: j === 1 ? [x0, y0] : [x, y], arc: j === 1 ? 26 + away * 0.3 : 0 });
+    }
+  });
   let restored = false;
   return {
     count: panels.length,
     apply(t) {
       const out = [];
       for (const p of panels) {
-        const k = seg(t, p.start, p.start + each), heat = smooth(p.start - 0.5, p.start + 0.3, t);
-        out.push([p.box.left, p.box.top, p.box.width, p.box.height, k, heat, Math.max(0, (t - p.start) / each)]);
-        if (restored) continue;
-        const step = Math.round(k * 400);
-        if (step === p.last) continue;
-        p.last = step;
-        if (k >= 1) { p.el.style.visibility = "hidden"; continue; }
-        const edge = k * 108 - 4, mask = `linear-gradient(to top, transparent ${(edge - 2.5).toFixed(2)}%, #000 ${(edge + 3).toFixed(2)}%)`;
-        p.el.style.visibility = p.saved.visibility;
-        p.el.style.setProperty("-webkit-mask-image", mask); p.el.style.setProperty("mask-image", mask);
-        // the heat reaches a panel before the flames: it browns, then glows
-        p.el.style.filter = heat > 0.01 ? `sepia(${(heat * 0.75).toFixed(2)}) saturate(${(1 + heat * 1.1).toFixed(2)}) hue-rotate(${(-18 * heat).toFixed(1)}deg) brightness(${(1 + k * 0.25 - heat * 0.12).toFixed(2)})` : p.saved.filter;
+        const k = seg(t, p.start, p.start + each), m = p.ragged;
+        // a seat of fire: nothing, then a scorch that darkens (its radius still below zero), then a hole that
+        // opens and gathers speed; every one of them has taken the whole panel by the end
+        const seats = p.seats.map((s) => { if (!s) return [0, 0, -1e4, 1e4, 0, 0, 0];
+          const u = clamp((t - s.at) / (p.start + each - s.at), 0, 1.3), radius = t < s.at ? -1e4 : -6 * m + (s.reach + 6 * m) * (0.3 * u + 0.7 * Math.pow(u, 1.8));
+          return [s.x, s.y, radius, s.at, s.from[0], s.from[1], s.arc]; });
+        out.push({ x: p.box.left, y: p.box.top, w: p.box.width, h: p.box.height, ragged: m, lit: t > p.start - FLIGHT && t < p.start + each * 1.3 ? 1 : 0, gone: k >= 1, seats });
+        if (restored || p.dropped) continue;
+        const heat = smooth(p.start - 0.1, p.start + each * 0.7, t);
+        // When the holes are about to close over the last of a panel, the panel is dropped from the picture as it stands, a
+        // sliver short of gone (the sliver is under the char the shader draws). A panel is never cut away to nothing: at the
+        // moment one was, the browser stood still for a quarter of a second.
+        const open = (x, y) => !seats.some((s) => Math.hypot(x - s[0], y - s[1]) < s[2] + m * 1.25 + 30);
+        let left = k >= 1 ? 0 : 1; if (left) { left = 0; for (let i = 0; i <= 12 && !left; i++) for (let j = 0; j <= 12; j++) if (open(p.box.left + (p.box.width * i) / 12, p.box.top + (p.box.height * j) / 12)) { left = 1; break; } }
+        if (!left) { p.dropped = true; p.el.style.opacity = "0"; continue; }
+        // the real panel is cut round, a little wider than the fire has eaten: the char drawn over it has the ragged edge
+        const holes = seats.filter((s) => s[2] + m * 1.25 > 0.5).map((s) => { const wide = s[2] + m * 1.25;
+          return `radial-gradient(circle at ${(s[0] - p.box.left).toFixed(1)}px ${(s[1] - p.box.top).toFixed(1)}px,transparent ${wide.toFixed(1)}px,#000 ${(wide + 1).toFixed(1)}px)`; });
+        const key = `${holes.join()}|${Math.round(heat * 50)}`;
+        if (key === p.last) continue;
+        p.last = key; cut(p.el, holes, heat);
       }
       return out;
     },
     restore() {
       if (restored) return;
       restored = true;
-      for (const p of panels) {
-        p.el.style.visibility = p.saved.visibility; p.el.style.filter = p.saved.filter;
-        if (p.saved.mask) p.el.style.setProperty("-webkit-mask-image", p.saved.mask); else p.el.style.removeProperty("-webkit-mask-image");
-        if (p.saved.mask2) p.el.style.setProperty("mask-image", p.saved.mask2); else p.el.style.removeProperty("mask-image");
-      }
+      for (const p of panels) mend(p.el);
     },
   };
 }

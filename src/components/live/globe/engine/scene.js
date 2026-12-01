@@ -176,16 +176,22 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
     vertexShader: `varying vec2 vUv; void main() { vUv = (uv - 0.5) * 5.2; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `uniform float uTime, uGold, uFire; varying vec2 vUv;
       ${LOOK_NOISE}
-      void main() { float r = length(vUv), a = atan(vUv.y, vUv.x), out_ = max(r - 0.98, 0.0);
+      void main() { float r = length(vUv), out_ = max(r - 0.98, 0.0); vec2 dir = vUv / max(r, 1e-4);
         if (r < 0.9 || (uGold < 0.001 && uFire < 0.001)) discard;
-        // fire: tongues climbing away from the surface
-        float tongues = lf(vec3(a * 3.2, out_ * 3.6 - uTime * 1.5, uTime * 0.35)) * lf(vec3(a * 7.0 + 3.0, out_ * 6.5 - uTime * 2.4, 1.7));
+        // The noise is read round a circle, never along the angle itself: an angle jumps from +π to −π on the
+        // left of the disc, and the flames used to be cut along that line.
+        // fire: tongues climbing away from the surface, torn finer towards their tips
+        vec2 drift = vec2(uTime * 0.13, -uTime * 0.09);
+        float broad = lf(vec3(dir * 3.2 + drift, out_ * 3.6 - uTime * 1.5)), fine = lf(vec3(dir * 7.0 + 3.0 - drift, out_ * 6.5 - uTime * 2.4));
+        float wisps = lf(vec3(dir * 15.0 - 5.0, out_ * 13.0 - uTime * 3.6));
+        float tongues = broad * fine * (0.72 + 0.56 * wisps);
         float flame = smoothstep(0.1, 0.7, tongues * 3.4 * exp(-out_ * 3.0)) * exp(-out_ * 2.2);
         vec3 fire = mix(vec3(1.6, 0.22, 0.02), vec3(1.9, 1.0, 0.25), smoothstep(0.25, 0.0, out_)) * flame * 1.4;
         // gold: a calm halo with slow rays
-        float rays = lf(vec3(a * 4.0, uTime * 0.12, 2.0)) * lf(vec3(a * 9.0 + 5.0, -uTime * 0.2, 4.0));
+        float rays = lf(vec3(dir * 4.0, uTime * 0.12)) * lf(vec3(dir * 9.0 + 5.0, -uTime * 0.2));
         vec3 halo = vec3(1.2, 0.84, 0.32) * (exp(-out_ * 6.0) * 0.3 + rays * exp(-out_ * 2.2) * 0.8);
-        vec3 col = fire * uFire + halo * uGold;
+        // (nothing is left of either by the edge of the sheet they are drawn on)
+        vec3 col = (fire * uFire + halo * uGold) * smoothstep(2.6, 2.05, r);
         gl_FragColor = vec4(col, 1.0); }`,
   }));
   corona.frustumCulled = false; corona.renderOrder = 1;

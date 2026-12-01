@@ -28,7 +28,7 @@ import { createSun, createCurve, handheld, beatPulse, beatGrid } from "./rig";
 import { growTree, skinTree, treeCapsules, capsuleDistance } from "./trees";
 import { createFlames, createSmoke, createEmbers, aimEmbers, flameNoise } from "./particles";
 import { createFireworks, aimFireworks, planShells, createGlow } from "./kit";
-import { createBurn } from "./ui-fx";
+import { createBurn, primeBurn } from "./ui-fx";
 import { createPageFire } from "./forest-page";
 import { createCreature } from "./forest-creature";
 import { createRunner, EYE } from "./forest-runner";
@@ -91,6 +91,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   const camera = new THREE.PerspectiveCamera(64, 16 / 9, 0.22, 2400);
   const GLOBE_FROM = 3.4, GLOBE_TO = 9.2, DIVE_FROM = 9.6, GLARE_FROM = 11.6;
   let burn = null;   // the panels are measured when the timeline starts, not when the scene is built
+  const primed = host ? primeBurn(host) : null;      // …but the browser is told now that they are going to be cut
 
   // ------------------------------------------------------------------ the run: how fast, and so how far, at every second
   const STEP = 1 / 240;
@@ -495,9 +496,10 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
 
   lap("amount"); await breathe();
   // ------------------------------------------------------------------ the thing behind, and whoever is running
-  const creature = createCreature({ family, envGold, air }); scene.add(creature.group);
+  const sculpting = performance.now();
+  const creature = await createCreature({ family, envGold, air, light: { uniforms: lightUniforms, pars: LIGHT_PARS }, pause: breathe }); scene.add(creature.group);
   const halo = createGlow([1.6, 0.24, 0.025], 9); halo.userData.uniforms.uRays.value = 0.25; scene.add(halo);
-  const runner = createRunner({ air }); scene.add(runner.group);
+  const runner = await createRunner({ air, light: { uniforms: lightUniforms, pars: LIGHT_PARS }, pause: breathe }); scene.add(runner.group); runner.uniforms.uKey.value.copy(TOWARDS);
   // the fire the figure becomes: on its limbs (in its own space, so it rises with it), a column above it, embers winding up round it
   const wings = []; for (const side of [-1, 1]) for (let k = 0; k < 10; k++) { const u = k / 9; wings.push([side * (0.14 + 2.25 * u), 1.4 + 0.78 * Math.sin(u * 2.2) - 0.52 * u * u, -0.14 - 0.5 * u * u, 0.56 - 0.26 * u, 15]); }
   const bodyFlames = createFlames([...runner.anchors.map(([x, y, z], i) => [x, y, z, i < 2 ? 0.42 : i < 6 ? 0.5 : 0.38, 14]), ...wings], { per: 9, seed: 33, noise, air, tall: 2.9 }); runner.group.add(bodyFlames);
@@ -530,7 +532,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   for (let i = 0; i < DEBRIS; i++) { let a = r() * Math.PI * 2; if (Math.sin(a) > 0.45) a = -a; const d = 0.9 + Math.pow(r(), 0.8) * 2.9, x = HERE.x + Math.cos(a) * d, z = HERE.z + Math.sin(a) * d; debrisList.push([x, ground(x, z), z, 0.025 + Math.pow(r(), 2) * 0.1, a, 0.4 + r() * 2.6, r(), d]); }
   debris.castShadow = true; debris.frustumCulled = false; scene.add(debris);
 
-  lap("creature+runner"); await breathe();
+  timing.bodies = Math.round(performance.now() - sculpting); lap("creature+runner"); await breathe();
   // ------------------------------------------------------------------ sparks thrown at the hits of the music
   const accents = beatGrid(DROP, BAR, DROP, 51.2), beats = beatGrid(FIRST_BEAT, BEAT, 0, total);
   const shells = []; { const v = new THREE.Vector3();
@@ -548,7 +550,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   const burst = createFireworks(Array.from({ length: 4 }, (_, k) => ({ t: BREAK[1] + k * 0.04, x: HERE.x, y: HERE.y + 1.6 + k * 0.5, z: HERE.z, color: [1, 0.42 + r() * 0.2, 0.08], power: 5 + r() * 4, sparks: 130, rise: 0 })), { gravity: 1.6, size: 0.03, seed: 71, embers: true }); scene.add(burst);
 
   // ------------------------------------------------------------------ the page itself, burning (only when there is a live view around the celebration)
-  const page = createPageFire();
+  const page = createPageFire({ noise });
   const look = new THREE.Vector3(), at = new THREE.Vector3(), focus = new THREE.Vector3(), cam = new THREE.Vector3(), feet = new THREE.Vector3(), beast = new THREE.Vector3(), plate = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
   const groups = flames.userData.uniforms.uGroups.value, smokeGroups = smoke.userData.uniforms.uGroups.value;
   const fallAxis = fallen.axis;
@@ -592,7 +594,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     frame(t, film) {
       const after = t - reveal, shown = after >= 0;
       film.revealed = shown;
-      // -- the page: panels burn, then the globe, then a wall of fire fills the frame until the beat drops
+      // -- the page: sparks land on the panels and they burn away, then the globe catches, then a wall of fire fills the frame until the beat drops
       let rects = [];
       if (host && !ended) {
         rects = burn ? burn.apply(t) : [];
@@ -602,17 +604,14 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
       }
       if (host && t < GLARE_FROM) {
         if (t > BURN + 2.4) return { scene: null, camera, look: { opacity: 0, overlay: 1 } };
-        const [w, h] = film.size, dpr = w / Math.max(1, window.innerWidth), fu = page.uniforms;
-        fu.uRes.value.set(w, h); fu.uDpr.value = dpr; fu.uTime.value = t; fu.uCount.value = Math.min(page.MAXR, rects.length);
-        fu.uAll.value = smooth(0.2, 1.4, t) * (1 - smooth(BURN + 0.2, BURN + 2.2, t));
-        rects.slice(0, page.MAXR).forEach((b, i) => { fu.uRects.value[i].set(b[0], b[1], b[2], b[3]); fu.uProg.value[i] = b[6]; });
+        page.set(rects, t, film, smooth(0.2, 1.4, t) * (1 - smooth(BURN + 0.2, BURN + 2.2, t)));
         return { flat: page.flat };
       }
       return forestAt(t, film);
     },
     /** Put the page back exactly as it was: panels, globe colours and framing. */
-    end() { ended = true; burn?.restore(); host?.globe?.look({}); host?.globe?.dolly(1); },
-    dispose() { disposeTree(scene); disposeTree(page.flat); for (const s of Object.values(sets)) s.dispose(); noise.userData.dispose?.(); lightMap.dispose(); coin.dispose(); scene.environment?.dispose(); envGold.dispose();
+    end() { ended = true; burn?.restore(); primed?.release(); host?.globe?.look({}); host?.globe?.dolly(1); },
+    dispose() { burn?.restore(); primed?.release(); disposeTree(scene); disposeTree(page.flat); for (const s of Object.values(sets)) s.dispose(); noise.userData.dispose?.(); lightMap.dispose(); coin.dispose(); scene.environment?.dispose(); envGold.dispose();
       creature.dispose(); runner.dispose(); bridge.dispose(); for (const v of VARIANTS) for (const g of v.lods) g.dispose(); },
   };
   /** The forest at `t` (no page work): what `frame` returns once the fire has taken the screen. */
@@ -666,12 +665,12 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
             roar: Math.max(near * 0.9, gate(t, 30.9, 31.7, 0.2, 0.3) * 0.7, down2 ? Math.exp(-fell * 1.2) : 0, 0.25), look: cam, calm: near,
             sprawl: down2 ? smooth(0, 0.24, fell) : 0, roll: down2 ? 1.45 * smooth(0.26, 1.0, fell) : 0, kick: down2 ? fell * 7 * Math.exp(-fell * 0.5) + 1.3 : 0 });
           // lit from below on the bridge; its edges catch whatever burns near it
-          const afar = smooth(5, 14, cam.distanceTo(beast));
-          creature.uniforms.uUnder.value = itOn * 0.16 * Math.max(0.3, level); creature.uniforms.uRim.value = (1.1 + 1.5 * afar + 0.4 * accent) * Math.max(0.4, level);
-          creature.gold.envMapIntensity = (0.55 + 0.9 * near) * Math.max(0.4, level); creature.gold.emissiveIntensity = 0.2 + 0.5 * near;
+          const afar = smooth(5, 14, cam.distanceTo(beast)); creature.seenFrom(cam.distanceTo(beast));
+          creature.uniforms.uFurTime.value = t; creature.uniforms.uUnder.value = itOn * 0.16 * Math.max(0.3, level); creature.uniforms.uRim.value = (1.1 + 1.5 * afar + 0.4 * accent) * Math.max(0.4, level);
+          creature.gold.envMapIntensity = (0.5 + 0.4 * near) * Math.max(0.4, level); creature.gold.emissiveIntensity = 0.14 + 0.16 * near;
           creature.word.material.envMapIntensity = (0.7 + 1.1 * near) * Math.max(0.4, level);
           creature.word.uniforms.uTime.value = t; creature.word.uniforms.uSweep.value = lerp(-1.4, 1.4, seg(t, 38.75, 39.4)); creature.word.uniforms.uPower.value = near * 0.28 * Math.sin(Math.PI * seg(t, 38.75, 39.4));
-          creature.pendantAt(plate); kicker.position.set(plate.x, plate.y - 0.35, plate.z).addScaledVector(at.copy(cam).sub(plate).normalize(), 1.1); kicker.intensity = 7 * near + 2 * gate(t, 30.75, 31.75, 0.2, 0.2);
+          creature.pendantAt(plate); kicker.position.set(plate.x, plate.y - 0.35, plate.z).addScaledVector(at.copy(cam).sub(plate).normalize(), 1.1); kicker.intensity = 4 * near + 2 * gate(t, 30.75, 31.75, 0.2, 0.2);
           // the fire it has run through hangs behind it: against that glow its black shape reads from far off
           halo.position.copy(beast).setY(beast.y + 1.5).addScaledVector(at.copy(beast).sub(cam).setY(0).normalize(), 1.6); halo.quaternion.copy(camera.quaternion);
           halo.userData.uniforms.uPower.value = (down2 ? 0.16 : 0.2 + 0.4 * afar) * Math.max(0.4, level) * (1 - near * 0.7); halo.userData.uniforms.uTime.value = t;
@@ -690,7 +689,9 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
         runner.pose({ phase: stride / 2, run: third ? 0 : moving, crouch: gate(t, 52.25, 53.86, 0.6, 0.55) * 0.9 + 0.5 * gate(t, 46.56, 47.0, 0.1, 0.25), arch: third ? 0.55 + 0.45 * floating : smooth(reveal + 0.05, reveal + 1.2, t) * 0.5,
           open: third ? smooth(60.3, 62.2, t) * 0.92 + gone * 0.08 : 0, float: floating, breath, brace: gate(t, 14.75, 15.5, 0.15, 0.25) + gate(t, 28.5, 29.3, 0.2, 0.4) * 0.8, sway: Math.sin(stride * Math.PI) * moving });
         const ru = runner.uniforms; ru.uBodyTime.value = t; ru.uBurn.value = third ? caught : 0; ru.uBurnLine.value = HERE.y + up + lerp(-0.2, 2.1, smooth(BREAK[0] + 0.2, BREAK[1] - 0.1, t)); ru.uHot.value = gone * (0.9 * Math.exp(-(t - BREAK[1]) * 0.7) + 0.5);
-        ru.uRim.value = third ? 1.3 + 1.2 * caught : 0; }
+        ru.uRim.value = third ? 1.5 + 1.2 * caught : 0; ru.uFill.value = 0.3 + 0.6 * caught;      // (he stands against the fire: a shape with an edge of light, and only a little of the forest's glow on his back)
+        // what has burnt longest flakes away before the beat; on the beat the rest of him goes
+        ru.uAsh.value = third ? 0.5 * smooth(BREAK[0] + 1.0, BREAK[1], t) + 0.62 * smooth(BREAK[1], BREAK[1] + 0.55, t) : 0; }
       pyre.intensity = third ? 12 * caught + gone * (60 * Math.exp(-(t - BREAK[1]) * 2) + 26) : 0; pyre.position.y = HERE.y + 1.2 + up;
       pillar.position.set(HERE.x, HERE.y + up - 0.2, HERE.z); pillarUniforms.uPower.value = gone * (0.8 * Math.exp(-(t - BREAK[1]) * 1.1) + 0.42) * (1 - leave);
       { const hu = helix.userData.uniforms; hu.uAt.value.set(HERE.x, HERE.y + up * 0.4, HERE.z); hu.uPower.value = (caught * 0.5 + gone * 0.9) * (third ? 1 : 0) * (1 - leave); hu.uSpin.value = (t - BREAK[0]) * (0.35 + 0.65 * smooth(BREAK[0], BREAK[1], t)) + gone * (t - BREAK[1]) * 2.2;
