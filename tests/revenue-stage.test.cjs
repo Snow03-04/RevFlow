@@ -76,7 +76,8 @@ test("headline celebrations hold their full longer duration and leave no visible
   const stage = createRevenueStage(f.doc.body, { privateNumbers: () => false });
   stage.show([revenueMilestone(10000)], "EUR");
   const layer = f.doc.body.children[0];
-  assert.equal(layer.style["--rf-duration"], "15000ms");
+  // Without the 3D sequence 10 000 still plays its own 33 s clip in full, plus the headline tail.
+  assert.equal(layer.style["--rf-duration"], "35000ms");
   const finish = [...f.timers.values()][0]; finish();
   assert.equal(layer.hidden, true); assert.equal(f.timers.size, 0);
   assert.equal(layer.children[3].textContent, "REVFLOW · MARCO DO DIA");

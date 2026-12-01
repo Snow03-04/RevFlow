@@ -53,3 +53,8 @@ certificates
 /diag-*
 /probe-*
 /.claude/settings.local.json
+
+# celebrations preview bundle
+/preview/celebrations/dist/
+/preview/celebrations/diagnostico.html
+/preview/celebrations/local.json

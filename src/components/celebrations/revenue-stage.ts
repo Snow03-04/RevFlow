@@ -1,5 +1,16 @@
-import type { RevenueMilestone } from "@/lib/revenue-milestones";
-import { createRevenueAudio, revenueCelebrationDuration } from "./revenue-audio";
+import { prevailingMilestones, revenueMilestone, type RevenueMilestone } from "@/lib/revenue-milestones";
+import { createRevenueAudio, revenueCelebrationDuration, revenueCelebrationScore, type RevenueSession } from "./revenue-audio";
+import { loadNumeralFont, NUMERAL_STACK } from "./numeral-font";
+
+/** What a cinematic sequence may act on around it: the panels it breaks or burns and the globe
+ * it transforms. Everything it changes is put back when it ends, however it ends. */
+export type CelebrationHost = {
+  root: HTMLElement;
+  panels(): HTMLElement[];
+  globe: { look(value: { gold?: number; fire?: number }): void; dolly(value: number): void; disc(): { x: number; y: number; r: number } } | null;
+};
+type Sequence = { begin?(session?: RevenueSession): void; frame(t: number, film: unknown): unknown; end?(): void; dispose(): void };
+type Cinema = { prepare(kind: string, context: unknown): Promise<Sequence>; play(sequence: Sequence, clock: () => number, seconds: number, onEnd: () => void, onError: () => void): void; stop(): void; dispose(): void };
 
 const CSS = `
 .rf-celebration{position:fixed;inset:0;z-index:90;pointer-events:none;isolation:isolate;overflow:hidden;color:#fff;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
@@ -10,13 +21,13 @@ const CSS = `
 .rf-celebration-kicker{font-size:10px;letter-spacing:.36em;font-weight:650;text-transform:uppercase;color:var(--rf-color);display:flex;align-items:center;gap:16px}
 .rf-celebration-kicker:before,.rf-celebration-kicker:after{content:"";display:block;width:clamp(18px,5vw,66px);height:1px;background:linear-gradient(90deg,transparent,var(--rf-color))}
 .rf-celebration-kicker:after{transform:rotate(180deg)}
-.rf-celebration-value{display:flex;align-items:baseline;gap:.1em;max-width:100%;font-size:min(var(--rf-number-width,22vw),360px,42vh);font-weight:900;line-height:1.08;letter-spacing:-.045em;font-variant-numeric:tabular-nums;background:linear-gradient(115deg,var(--rf-color) 12%,var(--rf-highlight) 30%,var(--rf-color) 47%,var(--rf-highlight) 61%,var(--rf-color) 82%);background-size:220% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-stroke:clamp(.8px,.012em,3.6px) var(--rf-highlight);text-shadow:none;filter:drop-shadow(0 0 var(--rf-white-glow) #ffffffb3) drop-shadow(0 0 var(--rf-near-glow) var(--rf-glow)) drop-shadow(0 0 var(--rf-far-glow) var(--rf-glow));white-space:nowrap;animation:rf-value-glow 3.2s ease-in-out 8,rf-value-shine 3.8s ease-in-out 7}
-.rf-celebration-value small{font-size:.28em;letter-spacing:-.03em;font-weight:600;-webkit-text-stroke:0}
+.rf-celebration-value{display:flex;align-items:baseline;gap:.1em;max-width:100%;font-family:var(--rf-numerals);font-size:min(var(--rf-number-width,22vw),400px,46vh);font-weight:400;font-synthesis:none;line-height:1.08;letter-spacing:.012em;font-variant-numeric:tabular-nums;background:linear-gradient(115deg,var(--rf-color) 12%,var(--rf-highlight) 30%,var(--rf-color) 47%,var(--rf-highlight) 61%,var(--rf-color) 82%);background-size:220% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-stroke:clamp(.8px,.012em,3.6px) var(--rf-highlight);text-shadow:none;filter:drop-shadow(0 0 var(--rf-white-glow) #ffffffb3) drop-shadow(0 0 var(--rf-near-glow) var(--rf-glow)) drop-shadow(0 0 var(--rf-far-glow) var(--rf-glow));white-space:nowrap;animation:rf-value-glow 3.2s ease-in-out 8,rf-value-shine 3.8s ease-in-out 7}
+.rf-celebration-value small{font-size:.42em;letter-spacing:0;-webkit-text-stroke:0}
 .rf-celebration-copy p{margin:0;font-size:12px;font-weight:450;letter-spacing:.13em;color:#dbe4f0}
 .rf-celebration-sound{position:absolute;bottom:max(28px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);pointer-events:auto;display:flex;gap:8px;align-items:center;border:1px solid #ffffff18;border-radius:999px;background:#07101ad9;color:#cbd9e8;padding:8px 13px;font:500 10px Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.06em;cursor:pointer;animation:rf-soft var(--rf-duration) both}
 .rf-celebration-sound:hover{border-color:#ffffff40;color:#fff}.rf-celebration-sound:focus-visible{outline:2px solid var(--rf-color);outline-offset:4px}
 .rf-celebration-sound[hidden]{display:none}
-.rf-celebration.private .rf-celebration-value{font-size:clamp(36px,7vw,92px);font-weight:650;letter-spacing:-.04em;-webkit-text-stroke:0;animation:none;filter:none}
+.rf-celebration.private .rf-celebration-value{font-family:inherit;font-synthesis:auto;font-size:clamp(36px,7vw,92px);font-weight:650;letter-spacing:-.04em;-webkit-text-stroke:0;animation:none;filter:none}
 .rf-celebration.reduced .rf-celebration-copy,.rf-celebration.reduced .rf-celebration-shade{animation:rf-soft var(--rf-duration) both}
 .rf-celebration.reduced .rf-celebration-value{animation:none}
 @keyframes rf-value-glow{0%,100%{filter:drop-shadow(0 0 var(--rf-white-glow) #ffffffb3) drop-shadow(0 0 var(--rf-near-glow) var(--rf-glow)) drop-shadow(0 0 var(--rf-far-glow) var(--rf-glow))}50%{filter:drop-shadow(0 0 calc(var(--rf-white-glow)*1.4) #ffffffcc) drop-shadow(0 0 calc(var(--rf-near-glow)*1.3) var(--rf-glow)) drop-shadow(0 0 calc(var(--rf-far-glow)*1.25) var(--rf-glow))}}
@@ -24,21 +35,37 @@ const CSS = `
 @keyframes rf-arrive{0%,2%{opacity:0;transform:translateY(12px) scale(.94);filter:blur(12px)}12%,84%{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}100%{opacity:0;transform:translateY(-6px) scale(1.015);filter:blur(5px)}}
 @keyframes rf-veil{0%,100%{opacity:0}12%,84%{opacity:1}}
 @keyframes rf-soft{0%,100%{opacity:0}12%,84%{opacity:1}}
+.rf-celebration-film{z-index:0}
+.rf-celebration[data-mode="rich"] .rf-celebration-value,.rf-celebration[data-mode="scene"] .rf-celebration-value{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);animation:none;filter:none}
+.rf-celebration[data-mode="rich"] .rf-celebration-kicker{position:absolute;top:calc(50% - min(27vh,18vw))}
+.rf-celebration[data-mode="rich"] .rf-celebration-copy p{position:absolute;top:calc(50% + min(23vh,15vw));font-size:13px;letter-spacing:.34em;text-transform:uppercase}
+.rf-celebration[data-mode="rich"] .rf-celebration-copy{animation-name:rf-soft}
+.rf-celebration[data-mode="scene"] .rf-celebration-shade,.rf-celebration[data-mode="scene"] .rf-celebration-kicker,.rf-celebration[data-mode="scene"] .rf-celebration-sound{display:none}
+.rf-celebration[data-mode="scene"] .rf-celebration-copy{animation:none;opacity:var(--rf-caption,0);justify-content:flex-end;padding-bottom:max(9vh,env(safe-area-inset-bottom))}
+.rf-celebration[data-mode="scene"] .rf-celebration-copy p{font-size:clamp(11px,1vw,16px);letter-spacing:.46em;text-transform:uppercase;color:#fff3d6;text-shadow:0 0 22px #000,0 0 6px #000}
+.rf-celebration[data-mode="wait"]{visibility:hidden}
 @media(max-width:600px){.rf-celebration-copy{gap:12px}.rf-celebration-kicker{font-size:9px;letter-spacing:.24em}.rf-celebration-copy p{font-size:10px;letter-spacing:.08em}}
 @media(prefers-reduced-motion:reduce){.rf-celebration-copy,.rf-celebration-shade{animation-name:rf-soft}.rf-celebration-value{animation:none}}
 `;
 // One progressively warmer tone for every thousand. Use the amount, not the effect's
 // energy: the smaller celebrations after 10k must stay gold as revenue keeps growing.
 const GOLD_STEPS = ["#ffffff", "#fffdf5", "#fff9e9", "#fff4db", "#f3ddb3", "#f2dcb2", "#efd7a6", "#ecd29f", "#e8cd99", "#e4c795"];
-type Moment = { milestone: RevenueMilestone; currency: string; caption: string };
+type Moment = { milestone: RevenueMilestone; currency: string; caption: string; delay: number };
+type Mode = "idle" | "wait" | "flat" | "rich" | "scene" | "private";
 
 /** A finite, local-only overlay shared by the dashboard and the globe's shadow root. */
 export function createRevenueStage(parent: HTMLElement, options: {
   privateNumbers: () => boolean;
   onStart?: (milestone: RevenueMilestone, color: string) => void;
+  /** Nothing is playing or waiting any more (ended, cancelled or failed). */
+  onSettle?: () => void;
+  host?: CelebrationHost | null;
+  /** Skip the 3D sequences on a machine that draws without a GPU. */
+  lite?: () => boolean;
 }) {
   const layer = document.createElement("div");
   layer.className = "rf-celebration";
+  layer.style.setProperty("--rf-numerals", NUMERAL_STACK);
   layer.hidden = true;
   const style = document.createElement("style"); style.textContent = CSS;
   const shade = document.createElement("div"); shade.className = "rf-celebration-shade";
@@ -60,13 +87,36 @@ export function createRevenueStage(parent: HTMLElement, options: {
   copy.append(kicker, value, subtitle); layer.append(style, shade, canvas, copy, soundButton); parent.append(layer);
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   let active: Moment | null = null, queue: Moment[] = [], frame = 0, timer = 0, disposed = false, textKey = "";
+  let mode: Mode = "idle", run = 0, session: RevenueSession | null = null, cinema: Cinema | null = null, filmCanvas: HTMLCanvasElement | null = null, captionFrame = 0;
+  let film: boolean | null = null, flatOnce = false, warmedOnce = false;
+  // A sequence built ahead of the sale that will trigger it, shaders compiled: it starts on the spot.
+  let ahead: { key: string; sequence: Promise<Sequence> } | null = null;
   const ctx = canvas.getContext("2d");
+  const setMode = (value: Mode) => { mode = value; layer.setAttribute("data-mode", value); };
+  /** Whether this browser can draw the 3D sequences at all. Asked once, on the first celebration. */
+  function filmAvailable() {
+    if (film !== null) return film;
+    try {
+      const probe = document.createElement("canvas"), gl = probe.getContext("webgl2") as WebGL2RenderingContext | null;
+      film = !!gl;
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    } catch { film = false; }
+    return film;
+  }
 
   function privacy() {
     if (!active) return;
     const hidden = options.privateNumbers();
     soundButton.hidden = hidden;
     if (hidden) audio.stop();
+    if (hidden && (mode === "rich" || mode === "scene")) {
+      // The amount and the music leave the screen now; the page behind is restored first.
+      session?.stop(); session = null; cinema?.stop();
+      cancelAnimationFrame(captionFrame); captionFrame = 0; layer.style.setProperty("--rf-caption", "");
+      setMode("private");
+      clearTimeout(timer); const token = run;
+      timer = window.setTimeout(() => { if (token === run) next(); }, 4200);
+    }
     const key = `${hidden}:${active.milestone.amount}:${active.currency}`;
     if (key === textKey) return;
     textKey = key;
@@ -78,30 +128,63 @@ export function createRevenueStage(parent: HTMLElement, options: {
     number.textContent = parts.filter(part => part.type !== "currency").map(part => part.value).join("").trim();
     symbol.textContent = parts.find(part => part.type === "currency")?.value || active.currency;
     const units = Array.from(number.textContent).reduce((sum, char) => sum + (/\d/.test(char) ? 1 : .4), 1.4);
-    value.style.setProperty("--rf-number-width", `${Math.min(28, 150 / units).toFixed(2)}vw`);
+    // (the figures are narrow: the amount can stand taller in the same width)
+    value.style.setProperty("--rf-number-width", `${Math.min(34, 190 / units).toFixed(2)}vw`);
     if (parts[0]?.type === "currency") value.append(symbol, number);
     else value.append(number, symbol);
     subtitle.textContent = active.caption;
   }
   function clear() {
-    cancelAnimationFrame(frame); clearTimeout(timer); frame = timer = 0;
+    run++;
+    cancelAnimationFrame(frame); cancelAnimationFrame(captionFrame); clearTimeout(timer); frame = timer = captionFrame = 0;
+    session?.stop(); session = null;
+    cinema?.stop();
     audio.stop();
     active = null; textKey = ""; layer.hidden = true; value.replaceChildren(); subtitle.textContent = "";
+    layer.style.setProperty("--rf-caption", ""); setMode("idle");
     ctx?.clearRect(0, 0, canvas.width, canvas.height);
     canvas.width = canvas.height = 0; // Release the pixel buffer while the celebration is idle.
   }
-  function cancel() { queue = []; clear(); }
+  function settle() { options.onSettle?.(); }
+  const keyOf = (milestone: RevenueMilestone, currency: string) => (milestone.scene ?? "podium") + ":" + milestone.amount + ":" + currency;
+  const canFilm = () => !disposed && !options.privateNumbers() && !reduced.matches && !options.lite?.() && filmAvailable();
+  /** Build a celebration's 3D sequence: scene, textures and every shader compiled. Nothing of the page is read yet. */
+  async function build(milestone: RevenueMilestone, currency: string): Promise<Sequence> {
+    if (!cinema) {
+      const loaded = await import("./cinematic/index");
+      if (disposed) throw new Error("Stage closed");
+      if (!cinema) {
+        filmCanvas = document.createElement("canvas"); filmCanvas.className = "rf-celebration-film"; filmCanvas.setAttribute("aria-hidden", "true");
+        layer.insertBefore(filmCanvas, copy);
+        cinema = loaded.createCinema(filmCanvas) as Cinema;
+      }
+    }
+    const cinematic = !!milestone.scene, score = revenueCelebrationScore(milestone, cinematic);
+    const seconds = revenueCelebrationDuration(milestone, false, cinematic) / 1000;
+    const parts = new Intl.NumberFormat("pt-PT", { style: "currency", currency, maximumFractionDigits: 0, minimumFractionDigits: 0 }).formatToParts(milestone.amount);
+    const family = await loadNumeralFont();   // the figures of every amount, registered before any outline is traced
+    if (disposed) throw new Error("Stage closed");
+    return cinema.prepare(cinematic ? milestone.scene! : "podium", { milestone, family, seconds, score, host: options.host ?? null,
+      symbol: parts.find(part => part.type === "currency")?.value || currency, symbolFirst: parts[0]?.type === "currency" });
+  }
+  function forget() { const old = ahead; ahead = null; void old?.sequence.then(sequence => sequence.dispose()).catch(() => {}); }
+  function sequenceFor(milestone: RevenueMilestone, currency: string) {
+    if (ahead?.key === keyOf(milestone, currency)) { const ready = ahead.sequence; ahead = null; return ready; }
+    return build(milestone, currency);
+  }
+  function cancel() { const busy = !!active || queue.length > 0; queue = []; clear(); if (busy) settle(); }
   function next() {
     clear();
-    if (disposed || document.hidden || !queue.length) { queue = []; return; }
+    if (disposed || document.hidden || !queue.length) { queue = []; settle(); return; }
     active = queue.shift()!;
+    const flat = flatOnce; flatOnce = false;
+    if (!flat && !options.privateNumbers() && !reduced.matches && !options.lite?.() && filmAvailable()) { void startFilm(active, run); return; }
     const { milestone } = active;
     const energy = milestone.energy;
     const goldStep = Math.min(9, Math.max(0, Math.floor(milestone.amount / 1000) - 1));
     // Champagne gold with white reflections, not flat yellow. Continue warming after 10k
     // without resetting at minor milestones, and bound the glow at very large totals.
-    const beyondTen = 1 - Math.exp(-Math.max(0, milestone.amount / 1000 - 10) / 30);
-    const color = beyondTen === 0 ? GOLD_STEPS[goldStep] : "#" + [228, 199, 149].map((channel, i) => Math.round(channel + ([212, 177, 111][i] - channel) * beyondTen).toString(16).padStart(2, "0")).join("");
+    const color = tones(milestone);
     const brilliance = 1 - Math.exp(-Math.max(0, milestone.amount / 1000 - 1) / 9);
     const duration = revenueCelebrationDuration(milestone, reduced.matches);
     layer.style.setProperty("--rf-color", color);
@@ -116,11 +199,73 @@ export function createRevenueStage(parent: HTMLElement, options: {
     copy.style.animation = shade.style.animation = soundButton.style.animation = value.style.animation = "none";
     layer.hidden = false; void layer.offsetWidth;
     copy.style.animation = shade.style.animation = soundButton.style.animation = value.style.animation = "";
+    setMode(options.privateNumbers() ? "private" : "flat");
+    void loadNumeralFont();
     privacy();
     options.onStart?.(milestone, color);
     if (!options.privateNumbers()) audio.play(milestone);
     if (!reduced.matches && ctx) draw(duration, energy, color);
     timer = window.setTimeout(next, duration);
+  }
+  function tones(milestone: RevenueMilestone) {
+    const goldStep = Math.min(9, Math.max(0, Math.floor(milestone.amount / 1000) - 1));
+    const beyondTen = 1 - Math.exp(-Math.max(0, milestone.amount / 1000 - 10) / 30);
+    return beyondTen === 0 ? GOLD_STEPS[goldStep] : "#" + [228, 199, 149].map((channel, i) => Math.round(channel + ([212, 177, 111][i] - channel) * beyondTen).toString(16).padStart(2, "0")).join("");
+  }
+  /**
+   * The 3D celebrations. The picture is built first and the music opens the timeline, so
+   * neither a slow download nor shader compilation can come between a bar and its image.
+   * Any failure on the way falls back to the flat celebration; the screen is never left dark.
+   */
+  async function startFilm(moment: Moment, token: number) {
+    const { milestone } = moment, alive = () => token === run && !disposed && active === moment;
+    /** Play this same moment as the flat celebration instead. */
+    const flat = (broken: boolean) => { if (!alive()) return; if (broken) film = false; flatOnce = true; queue.unshift(moment); next(); };
+    setMode("wait");
+    try {
+      if (moment.delay) await new Promise(resolve => window.setTimeout(resolve, moment.delay));
+      if (!alive()) return;
+      if (options.privateNumbers()) { flat(false); return; }
+      const cinematic = !!milestone.scene, score = revenueCelebrationScore(milestone, cinematic);
+      const seconds = revenueCelebrationDuration(milestone, false, cinematic) / 1000;
+      audio.prepare(milestone);
+      layer.hidden = false; // sized for the renderer; still invisible while it prepares
+      // Usually built ahead (see prepare); otherwise it is built now, and the timeline waits for it.
+      const sequence = await Promise.race([
+        sequenceFor(milestone, moment.currency),
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Sequence took too long to prepare")), 30_000)),
+      ]);
+      if (!alive() || options.privateNumbers() || !cinema) { sequence.dispose(); flat(false); return; }
+      const sound = await audio.begin(milestone, { cinematic });
+      if (!alive()) { sound.stop(); sequence.dispose(); return; }
+      session = sound;
+      sequence.begin?.(sound); // the page as it is at this instant: the panels that break or burn (and the sound of it)
+      const color = tones(milestone);
+      layer.style.setProperty("--rf-color", color); layer.style.setProperty("--rf-highlight", "#fffdf5");
+      layer.style.setProperty("--rf-duration", seconds * 1000 + "ms");
+      layer.classList.toggle("reduced", false);
+      copy.style.animation = shade.style.animation = soundButton.style.animation = "none";
+      setMode(cinematic ? "scene" : "rich"); void layer.offsetWidth;
+      copy.style.animation = shade.style.animation = soundButton.style.animation = "";
+      privacy();
+      options.onStart?.(milestone, color);
+      if (cinematic) {
+        // the line under the amount arrives after the reveal and leaves with the picture
+        const caption = () => {
+          if (!alive()) return;
+          const t = sound.now(), show = Math.min(1, Math.max(0, (t - score.reveal - .9) / 1.1)) * Math.min(1, Math.max(0, (seconds - 1.6 - t) / .8));
+          layer.style.setProperty("--rf-caption", show.toFixed(3));
+          captionFrame = requestAnimationFrame(caption);
+        };
+        captionFrame = requestAnimationFrame(caption);
+      }
+      cinema.play(sequence, sound.now, seconds, () => { if (alive()) next(); }, () => flat(true));
+      // The clock ends the sequence; this only guards against a clock that stopped.
+      timer = window.setTimeout(() => { if (alive()) next(); }, seconds * 1000 + 2500);
+    } catch (error) {
+      console.warn("Celebration falls back to the flat version", error);
+      flat(true);
+    }
   }
   function draw(duration: number, energy: number, color: string) {
     if (!ctx) return;
@@ -246,13 +391,42 @@ export function createRevenueStage(parent: HTMLElement, options: {
   reduced.addEventListener("change", onMotion);
   return {
     privacy, cancel,
-    show(milestones: RevenueMilestone[], currency: string, caption = "em faturação hoje") {
+    /** A cinematic sequence is playing or about to: the figure it celebrates is being held. */
+    get staging() { return !!active?.milestone.scene || queue.some(item => item.milestone.scene); },
+    get busy() { return !!active || queue.length > 0; },
+    /** Fetch the music of an approaching milestone. No effect when muted, private or hidden. */
+    /** Get an approaching milestone ready: its music decoded and, for a cinematic one, its whole
+     * scene built and compiled, so the sale that triggers it is followed by the sequence at once. */
+    prepare(milestone: RevenueMilestone, currency?: string) {
+      audio.prepare(milestone);
+      if (!currency || !milestone.scene || document.hidden || !canFilm()) return;
+      const key = keyOf(milestone, currency);
+      if (ahead?.key === key || active?.milestone.amount === milestone.amount) return;
+      forget();
+      const sequence = build(milestone, currency);
+      ahead = { key, sequence };
+      sequence.catch(() => { if (ahead?.sequence === sequence) ahead = null; });
+    },
+    /** Compile the regular celebration's shaders once, while nothing is happening. */
+    warm(currency: string) {
+      if (warmedOnce || document.hidden || !canFilm()) return;
+      warmedOnce = true;
+      void build(revenueMilestone(1000), currency).then(sequence => sequence.dispose()).catch(() => {});
+    },
+    show(milestones: RevenueMilestone[], currency: string, caption = "em faturação hoje", sceneDelay = 0) {
       if (disposed || document.hidden) return;
-      queue.push(...milestones.map(milestone => ({ milestone, currency, caption })));
+      const moments = prevailingMilestones(milestones).map(milestone => ({ milestone, currency, caption, delay: milestone.scene ? sceneDelay : 0 }));
+      if (!moments.length) return;
+      if (moments[0].milestone.scene) {
+        // 5 000, 10 000 and 20 000 prevail: regular celebrations on screen or waiting give way.
+        queue = [...queue.filter(item => item.milestone.scene), moments[0]];
+        if (active && !active.milestone.scene) { next(); return; }
+      } else queue.push(...moments);
       // Reconciliations and accelerated replay can cross many thresholds at once.
-      if (queue.length > 4) queue = [queue.reduce((best, item) => item.milestone.energy >= best.milestone.energy ? item : best)];
+      const regular = queue.filter(item => !item.milestone.scene);
+      if (regular.length > 4) queue = [...queue.filter(item => item.milestone.scene), regular.reduce((best, item) => item.milestone.energy >= best.milestone.energy ? item : best)];
       if (!active) next();
     },
-    destroy() { disposed = true; cancel(); audio.destroy(); document.removeEventListener("visibilitychange", onVisibility); reduced.removeEventListener("change", onMotion); layer.remove(); },
+    destroy() { disposed = true; options.onSettle = undefined; cancel(); forget(); cinema?.dispose(); cinema = null; audio.destroy(); document.removeEventListener("visibilitychange", onVisibility); reduced.removeEventListener("change", onMotion); layer.remove(); },
   };
 }

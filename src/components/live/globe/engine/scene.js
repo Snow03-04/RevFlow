@@ -15,6 +15,12 @@ export const ll2v = (lat, lng, r = 1, out = new THREE.Vector3()) => {
 };
 const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return new THREE.Vector3(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255); };
 const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+// Looks for the 10 000 and 20 000 sequences: the globe turns to polished gold, or catches fire.
+const LOOK_NOISE = `float lh(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+  float ln(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+    return mix(mix(mix(lh(i), lh(i + vec3(1., 0., 0.)), f.x), mix(lh(i + vec3(0., 1., 0.)), lh(i + vec3(1., 1., 0.)), f.x), f.y),
+      mix(mix(lh(i + vec3(0., 0., 1.)), lh(i + vec3(1., 0., 1.)), f.x), mix(lh(i + vec3(0., 1., 1.)), lh(i + vec3(1., 1., 1.)), f.x), f.y), f.z); }
+  float lf(vec3 p) { return ln(p) * .5 + ln(p * 2.03 + 7.1) * .25 + ln(p * 4.1 + 13.7) * .125 + ln(p * 8.3 + 3.3) * .0625; }`;
 const easeIn = (t) => t * t * (0.6 + 0.4 * t);
 
 export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
@@ -25,6 +31,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
   const tanHalf = Math.tan((FOV / 2) * DEG);
   const U = { uTime: { value: 0 }, uScale: { value: 1 } }; // shared by every material
+  const LOOK = { uGold: { value: 0 }, uFire: { value: 0 } }; // 0 = the everyday globe
 
   const globe = new THREE.Group();
   scene.add(globe);
@@ -54,23 +61,46 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
 
   // ------------------------------------------------------------ dark sphere + atmosphere
   const coreMat = new THREE.ShaderMaterial({
-    uniforms: { uFlash: { value: 0 }, uTint: { value: new THREE.Vector3(0.15, 0.3, 0.52) } },
-    vertexShader: `varying vec3 vN; varying vec3 vV; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform float uFlash; uniform vec3 uTint; varying vec3 vN; varying vec3 vV;
+    uniforms: { ...U, ...LOOK, uFlash: { value: 0 }, uTint: { value: new THREE.Vector3(0.15, 0.3, 0.52) } },
+    vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vSweep;
+      void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vP = position; vSweep = vN.x * .5 + .5; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uFlash, uGold, uFire, uTime; uniform vec3 uTint; varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vSweep;
+      ${LOOK_NOISE}
       void main() { float f = 1.0 - max(dot(vN, vV), 0.0);
         float light = pow(max(dot(vN, normalize(vec3(-0.5, 0.62, 0.6))), 0.0), 1.5);
         vec3 col = vec3(0.012, 0.016, 0.026) + vec3(0.03, 0.044, 0.07) * light;
-        col += uTint * pow(f, 3.0) * (0.6 + uFlash * 0.9);
+        col += uTint * pow(f, 3.0) * (0.6 + uFlash * 0.9) * (1.0 - max(uGold, uFire));
+        if (uGold > 0.001) {
+          // the metal spreads across the sphere from one side, with a hot edge where it advances
+          float k = clamp(uGold * 2.3 - vSweep * 1.3, 0.0, 1.0);
+          vec3 r = reflect(-vV, vN);
+          float band = smoothstep(0.6, 0.98, sin(r.x * 2.2 + r.y * 1.6 + uTime * 0.6) * 0.5 + 0.5);
+          vec3 gold = mix(vec3(0.09, 0.05, 0.012), vec3(0.95, 0.74, 0.38), smoothstep(-0.45, 0.9, r.y));
+          gold += vec3(1.5, 1.28, 0.85) * band * 0.9 + vec3(1.7, 1.5, 1.1) * pow(max(dot(r, normalize(vec3(-0.4, 0.7, 0.55))), 0.0), 40.0) * 2.4;
+          gold *= mix(vec3(1.0, 0.74, 0.29), vec3(1.0), pow(f, 5.0));
+          col = mix(col, gold * 0.8, k) + vec3(1.6, 1.3, 0.8) * smoothstep(0.0, 0.12, k) * smoothstep(0.42, 0.12, k) * 0.7;
+        }
+        if (uFire > 0.001) {
+          // black crust breaking over lava; the limb glows
+          float n = lf(vP * 3.2 + vec3(0.0, uTime * 0.06, uTime * 0.03));
+          float veins = smoothstep(0.1, 0.0, abs(n - 0.47)) + smoothstep(0.6, 0.85, lf(vP * 6.0 - uTime * 0.09));
+          vec3 fire = mix(vec3(0.05, 0.006, 0.0), vec3(0.32, 0.03, 0.0), n) + vec3(1.9, 0.5, 0.05) * veins * (0.75 + 0.25 * sin(uTime * 7.0 + n * 40.0));
+          fire += vec3(1.7, 0.42, 0.05) * pow(f, 2.2);
+          col = mix(col, fire, uFire);
+        }
         gl_FragColor = vec4(col, 1.0); }`,
   });
   globe.add(new THREE.Mesh(new THREE.SphereGeometry(0.994, 96, 64), coreMat));
 
   const atmoMat = new THREE.ShaderMaterial({
-    uniforms: { uFlash: { value: 0 }, uCol: { value: new THREE.Vector3(0.2, 0.42, 0.78) } },
+    uniforms: { ...U, ...LOOK, uFlash: { value: 0 }, uCol: { value: new THREE.Vector3(0.2, 0.42, 0.78) } },
     side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `varying vec3 vN; varying vec3 vV; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform float uFlash; uniform vec3 uCol; varying vec3 vN; varying vec3 vV;
-      void main() { float i = pow(clamp(-dot(vN, vV) * 1.72, 0.0, 1.0), 2.6); gl_FragColor = vec4(uCol * (0.62 + uFlash * 1.3), i); }`,
+    fragmentShader: `uniform float uFlash, uGold, uFire, uTime; uniform vec3 uCol; varying vec3 vN; varying vec3 vV;
+      void main() { float i = pow(clamp(-dot(vN, vV) * 1.72, 0.0, 1.0), 2.6);
+        vec3 col = mix(uCol, vec3(1.0, 0.7, 0.26), uGold);
+        col = mix(col, vec3(1.0, 0.24, 0.04) * (1.5 + 0.35 * sin(uTime * 9.0) * sin(uTime * 5.3)), uFire);
+        gl_FragColor = vec4(col * (0.62 + uFlash * 1.3), i); }`,
   });
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(1.2, 96, 64), atmoMat));
 
@@ -79,10 +109,10 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
   const impactCol = Array.from({ length: MAX_IMPACTS }, () => new THREE.Vector3(1, 1, 1));
   let dotCountry, heatAttr, heatTarget, heatMoving = false;
   const dotMat = new THREE.ShaderMaterial({
-    uniforms: { ...U, uSize: { value: 0.0082 }, uImpact: { value: impactVec }, uImpactCol: { value: impactCol }, uHeatCol: { value: new THREE.Vector3(0.55, 0.8, 1) } },
+    uniforms: { ...U, ...LOOK, uSize: { value: 0.0082 }, uImpact: { value: impactVec }, uImpactCol: { value: impactCol }, uHeatCol: { value: new THREE.Vector3(0.55, 0.8, 1) } },
     transparent: true, depthWrite: false,
     vertexShader: `attribute float aSeed; attribute float aHeat;
-      uniform float uTime, uScale, uSize; uniform vec4 uImpact[${MAX_IMPACTS}]; uniform vec3 uImpactCol[${MAX_IMPACTS}]; uniform vec3 uHeatCol;
+      uniform float uTime, uScale, uSize, uGold, uFire; uniform vec4 uImpact[${MAX_IMPACTS}]; uniform vec3 uImpactCol[${MAX_IMPACTS}]; uniform vec3 uHeatCol;
       varying vec3 vCol; varying float vA;
       void main() {
         vec3 p = position; float glow = 0.0; vec3 tint = vec3(0.0); float lift = 0.0;
@@ -101,6 +131,10 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
         float tw = 0.86 + 0.14 * sin(uTime * (0.5 + aSeed * 1.6) + aSeed * 40.0);
         vec3 col = mix(vec3(0.5, 0.57, 0.66), uHeatCol, aHeat * 0.9) * (0.5 * tw + aHeat * 0.6);
         vCol = col + (tint / max(1.0, glow)) * min(glow, 1.25) * 1.15;
+        vec3 nv = normalize(normalMatrix * position);
+        float gk = clamp(uGold * 2.3 - (nv.x * 0.5 + 0.5) * 1.3, 0.0, 1.0);
+        vCol = mix(vCol, vec3(1.0, 0.72, 0.28) * (0.7 + 0.5 * tw), gk);
+        vCol = mix(vCol, vec3(1.5, 0.5, 0.1) * (0.6 + 0.6 * sin(uTime * (3.0 + aSeed * 6.0) + aSeed * 50.0)), uFire);
         vA = smoothstep(-0.02, 0.4, facing) * (0.74 + aHeat * 0.26);
         gl_PointSize = max(1.0, uSize * uScale / -mv.z * (1.0 + min(glow, 1.3) * 0.62 + aHeat * 0.3));
         gl_Position = projectionMatrix * mv;
@@ -134,6 +168,28 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
     pts.frustumCulled = false;
     globe.add(pts);
   }
+
+  // ------------------------------------------------------------ corona: flames or a golden halo around the limb
+  // The camera always looks down its own axis at the centre, so a flat disc at the origin faces it.
+  const corona = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 5.2), new THREE.ShaderMaterial({
+    uniforms: { ...U, ...LOOK }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `varying vec2 vUv; void main() { vUv = (uv - 0.5) * 5.2; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform float uTime, uGold, uFire; varying vec2 vUv;
+      ${LOOK_NOISE}
+      void main() { float r = length(vUv), a = atan(vUv.y, vUv.x), out_ = max(r - 0.98, 0.0);
+        if (r < 0.9 || (uGold < 0.001 && uFire < 0.001)) discard;
+        // fire: tongues climbing away from the surface
+        float tongues = lf(vec3(a * 3.2, out_ * 3.6 - uTime * 1.5, uTime * 0.35)) * lf(vec3(a * 7.0 + 3.0, out_ * 6.5 - uTime * 2.4, 1.7));
+        float flame = smoothstep(0.1, 0.7, tongues * 3.4 * exp(-out_ * 3.0)) * exp(-out_ * 2.2);
+        vec3 fire = mix(vec3(1.6, 0.22, 0.02), vec3(1.9, 1.0, 0.25), smoothstep(0.25, 0.0, out_)) * flame * 1.4;
+        // gold: a calm halo with slow rays
+        float rays = lf(vec3(a * 4.0, uTime * 0.12, 2.0)) * lf(vec3(a * 9.0 + 5.0, -uTime * 0.2, 4.0));
+        vec3 halo = vec3(1.2, 0.84, 0.32) * (exp(-out_ * 6.0) * 0.3 + rays * exp(-out_ * 2.2) * 0.8);
+        vec3 col = fire * uFire + halo * uGold;
+        gl_FragColor = vec4(col, 1.0); }`,
+  }));
+  corona.frustumCulled = false; corona.renderOrder = 1;
+  scene.add(corona);
 
   // ------------------------------------------------------------ orbits (quiet decoration)
   const orbits = [];
@@ -259,7 +315,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
 
   // ------------------------------------------------------------ orientation and camera
   const view = { lat: 30, lng: 12, homeLat: 34, homeLng: 14, focus: null, focusUntil: 0, zoom: 1, userZoom: 1, punch: 0,
-    dragLat: 0, dragLng: 0, velLat: 0, velLng: 0, dragging: false, lastTouch: -100, cx: 0, cy: 0, rpx: 300 };
+    dragLat: 0, dragLng: 0, velLat: 0, velLng: 0, dragging: false, lastTouch: -100, cx: 0, cy: 0, rpx: 300, dolly: 1 };
   let vw = 1, vh = 1, dpr = 1;
 
   function layout() {
@@ -274,13 +330,15 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
       stars.children[0].material.uniforms.uDpr.value = dpr;
     }
     const r = slot.getBoundingClientRect(), c = canvas.getBoundingClientRect();
-    view.cx = r.left + r.width / 2 - c.left;
-    view.cy = r.top + r.height / 2 - c.top;
+    // During a sequence's approach the globe also drifts to the middle of the screen.
+    const mid = Math.min(1, (view.dolly - 1) / 1.6);
+    view.cx = (r.left + r.width / 2 - c.left) * (1 - mid) + (c.width / 2) * mid;
+    view.cy = (r.top + r.height / 2 - c.top) * (1 - mid) + (c.height / 2) * mid;
     view.rpx = Math.max(60, Math.min(r.width * 0.56, r.height * 0.47));
   }
 
   function place() {
-    const rpx = view.rpx * view.zoom;
+    const rpx = view.rpx * view.zoom * view.dolly;
     const alpha = Math.atan((rpx / (vh / 2)) * tanHalf);
     camera.position.set(0, 0, 1 / Math.sin(alpha));
     camera.setViewOffset(vw, vh, vw / 2 - view.cx, vh / 2 - view.cy, vw, vh);
@@ -555,6 +613,12 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
   return {
     strike, setMarkers, addMarker, removeMarker, setHeat, celebrate,
     setHome(lat, lng) { view.homeLat = lat; view.homeLng = lng; },
+    /** Sequence looks, each 0..1: the globe in polished gold, or burning. 0 restores the everyday globe. */
+    look({ gold = 0, fire = 0 } = {}) { LOOK.uGold.value = Math.max(0, Math.min(1, gold)); LOOK.uFire.value = Math.max(0, Math.min(1, fire)); },
+    /** The camera's approach: 1 is the normal framing, larger closes in on the surface. */
+    dolly(value = 1) { view.dolly = Math.max(1, Math.min(12, value)); },
+    /** Where the globe is on screen (CSS pixels). */
+    disc() { return { x: view.cx, y: view.cy, r: view.rpx * view.zoom * view.dolly }; },
     pause(v = true) { clock.paused = v; clock.last = performance.now(); },
     advance(sec) { for (let left = sec; left > 1e-6; left -= 1 / 60) step(Math.min(1 / 60, left)); },
     get time() { return U.uTime.value; },

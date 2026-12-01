@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="pt" data-private-globe="off" data-private-figures="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RevFlow · preview das celebrações</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eef3f8; font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #start { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; background: radial-gradient(1200px 800px at 50% 40%, #131a29, #05070c 60%, #000); }
+  #start .box { text-align: center; max-width: 620px; padding: 24px; }
+  #start h1 { margin: 0 0 6px; font-size: 15px; letter-spacing: .32em; font-weight: 600; color: #a9d9f9; }
+  #start p { margin: 10px 0 26px; color: #8b95a4; font-size: 14px; line-height: 1.6; }
+  #start button { font: inherit; font-size: 22px; font-weight: 650; letter-spacing: .04em; padding: 16px 64px; border-radius: 999px; border: 1px solid rgba(255, 210, 122, .6); color: #1a1204;
+    background: linear-gradient(180deg, #ffe7a8, #e9b64c); cursor: pointer; box-shadow: 0 0 60px rgba(255, 200, 100, .25); }
+  #start button:hover { filter: brightness(1.08); }
+  #start small { display: block; margin-top: 22px; color: #586170; font-size: 12px; }
+
+  #dock { position: fixed; z-index: 1500; left: 50%; top: 10px; transform: translateX(-50%); width: min(1180px, calc(100vw - 24px)); font-size: 12.5px; pointer-events: none; }
+  #dock > * { pointer-events: auto; }
+  #tab { display: block; margin: 0 auto; padding: 5px 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(10, 13, 19, .72); color: #a9b4c2; font: inherit; cursor: pointer; backdrop-filter: blur(10px); }
+  #tab:hover { color: #fff; }
+  #panel { margin-top: 8px; padding: 12px 14px 10px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, .12); background: rgba(10, 13, 19, .9); backdrop-filter: blur(14px); box-shadow: 0 20px 70px rgba(0, 0, 0, .6); }
+  #dock.closed #panel { display: none; }
+  .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .line > b { flex: none; width: 132px; color: #8b95a4; font-weight: 500; }
+  .line button { font: inherit; padding: 5px 10px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, .13); background: rgba(255, 255, 255, .05); color: #dfe7f0; cursor: pointer; }
+  .line button:hover { background: rgba(255, 255, 255, .12); }
+  .line button.gold { border-color: rgba(255, 210, 122, .55); color: #ffd88a; }
+  .line button.on { background: rgba(169, 217, 249, .2); border-color: rgba(169, 217, 249, .6); color: #fff; }
+  .line button.stop { border-color: rgba(255, 140, 130, .6); color: #ffb0a6; }
+  .line label { display: inline-flex; align-items: center; gap: 6px; color: #a9b4c2; }
+  .line input[type=range] { width: 130px; accent-color: #ffd27a; }
+  #status { color: #8b95a4; font-size: 12px; line-height: 1.5; margin: 2px 0 0; min-height: 18px; }
+  #status b { color: #dfe7f0; font-weight: 600; }
+  #status .warn { color: #ffcf8a; }
+  #music i { font-style: normal; opacity: .65; }
+  #music i.warn { color: #ffcf8a; opacity: 1; }
+  a { color: #a9d9f9; }
+</style>
+</head>
+<body>
+  <div id="globe"></div>
+
+  <div id="start">
+    <div class="box">
+      <h1>REVFLOW · PREVIEW</h1>
+      <p>Celebrações de faturação no Globo, com encomendas simuladas.<br>Nada aqui toca na base de dados, na Shopify ou na Netlify.</p>
+      <button id="go" type="button">Start</button>
+      <small>O clique também serve para o browser deixar tocar o som.</small>
+    </div>
+  </div>
+
+  <div id="dock" class="closed" hidden>
+    <button id="tab" type="button">Preview ▾</button>
+    <div id="panel">
+      <div class="line"><b>Cenas especiais</b>
+        <button class="gold" data-cross="5000">Atravessar 5 000</button>
+        <button class="gold" data-cross="10000">Atravessar 10 000</button>
+        <button class="gold" data-cross="20000">Atravessar 20 000</button>
+        <span style="color:#586170">· parte de 25 € abaixo e chega uma encomenda de 30 €</span>
+      </div>
+      <div class="line"><b>Marcos normais</b><span id="marks"></span></div>
+      <div class="line"><b>Durante a cena</b>
+        <button data-do="order">+ Encomenda</button>
+        <button data-do="burst">+ 3 encomendas</button>
+        <button data-do="upsell">+ AfterSell pago</button>
+        <button data-do="cancel">Cancelar a última</button>
+      </div>
+      <div class="line"><b>Modo</b>
+        <button data-do="live" class="on" id="b-live">Ao vivo</button>
+        <button data-replay="5300">Replay de um dia de 5 300 €</button>
+        <button data-replay="10400">Replay de 10 400 €</button>
+        <button data-replay="20600">Replay de 20 600 €</button>
+        <button data-do="replay-today">Replay de hoje (R)</button>
+      </div>
+      <div class="line"><b>Preferências</b>
+        <button data-do="privacy" id="b-privacy">Privacidade: desligada</button>
+        <button data-do="sound" id="b-sound">Som: ligado</button>
+        <label>Volume <input id="volume" type="range" min="0" max="300" value="100"> <span id="volume-n">100 %</span></label>
+        <label><input id="lag" type="checkbox"> relatório da Shopify com 45 s de atraso</label>
+        <button class="stop" data-do="stop">Parar</button>
+        <a href="/diagnostico.html" target="_blank" style="margin-left:auto">Diagnóstico das integrações ↗</a>
+      </div>
+      <div class="line" id="music"><b>Música das cenas</b>
+        <label title="O segundo indicado (01:17, 00:58) é o que o leitor mostra; a batida cai algures dentro dele. Ligado, o trecho começa essa fração mais tarde, para a batida cair exatamente quando o número aparece."><input id="snap" type="checkbox" checked> acertar pela batida</label>
+        <label>10 000 · Happy Nation (inteira ou o trecho 00:57–01:30) <i data-state></i> <input type="file" accept="audio/*,video/mp4,video/webm,.mp3,.m4a,.wav,.ogg,.opus,.flac,.webm,.mp4,.mkv" data-clip="10000"></label>
+        <label>20 000 · Burn This Shit Down (inteira ou o trecho 00:04–01:10) <i data-state></i> <input type="file" accept="audio/*,video/mp4,video/webm,.mp3,.m4a,.wav,.ogg,.opus,.flac,.webm,.mp4,.mkv" data-clip="20000"></label>
+      </div>
+      <p id="status"></p>
+    </div>
+  </div>
+  <script type="module" src="/dist/main.js"></script>
+</body>
+</html>

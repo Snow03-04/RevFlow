@@ -5,9 +5,10 @@
 // styles are isolated from the React app around it. `mountGlobe` returns the function that tears
 // everything down again.
 import { replayEvents } from "@/lib/live/replay-events";
-import { createRevenueMilestoneTracker, revenueMilestoneScope } from "@/lib/revenue-milestones";
+import { createRevenueMilestoneTracker, revenueMilestoneScope, revenueMilestone, nextRevenueScene } from "@/lib/revenue-milestones";
 import { createRevenueStage } from "@/components/celebrations/revenue-stage";
-import { REVENUE_SOUND_EVENT } from "@/components/celebrations/revenue-audio";
+import { REVENUE_SOUND_EVENT, revenueCelebrationDuration } from "@/components/celebrations/revenue-audio";
+import { createPresentationHold } from "@/lib/live/presentation-hold";
 import { createPaidUpsellTracker, hasPaidUpsell } from "@/lib/live/paid-upsell";
 import { liveSalesTotals, globeRevenueParts } from "@/lib/live/sales";
 import { createGlobe } from "./scene";
@@ -59,15 +60,18 @@ const dayLong = (ymd, ref) => {
   catch { return `${dayShort(ymd)}/${ymd.slice(0, 4)}`; }
 };
 const weekday = (ymd) => { try { return new Intl.DateTimeFormat("pt-PT", { timeZone: "UTC", weekday: "short" }).format(noon(ymd)).replace(".", ""); } catch { return ""; } };
-const stubGlobe = { strike: () => sleep(500), setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, destroy() {}, software: false };
+const stubGlobe = { strike: () => sleep(500), setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, look() {}, dolly() {}, disc: () => null, destroy() {}, software: false };
+// The sale is heard and seen before its sequence takes the screen.
+const SCENE_AFTER_SALE = 950;
 
 /**
  * @param {HTMLElement} host element that receives the shadow root
- * @param {{ loadState: () => Promise<any>, loadDay?: (day: string) => Promise<any>, loadSales?: (signal: AbortSignal) => Promise<any>, loadPacing?: (signal: AbortSignal) => Promise<any>, subscribe: (topic: string, onMessage: (m: any) => void, onStatus: (live: boolean) => void) => () => void, initialStore?: string | null }} io
+ * @param {{ loadState: () => Promise<any>, loadDay?: (day: string) => Promise<any>, loadSales?: (signal: AbortSignal) => Promise<any>, loadPacing?: (signal: AbortSignal) => Promise<any>, subscribe: (topic: string, onMessage: (m: any) => void, onStatus: (live: boolean) => void) => () => void, initialStore?: string | null, debug?: (handle: any) => void }} io
+ *   `debug` receives a handle on the view for the isolated preview and for tests; the app does not pass it.
  *   `loadDay` reads a past day (yyyy-mm-dd) as it ended, in the shape `loadState` answers with.
  * @returns {() => void} dispose
  */
-export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, subscribe, initialStore }) {
+export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, subscribe, initialStore, debug }) {
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${STYLES}</style>${MARKUP}`;
   const $ = (s) => root.querySelector(s);
@@ -138,11 +142,26 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   const liveMilestones = createRevenueMilestoneTracker(milestoneStorage);
   let replayMilestones = createRevenueMilestoneTracker();
   let milestoneView = "", previousRevenue = null;
+  // While a 5 000 / 10 000 / 20 000 sequence plays, the money figures stay on the picture from
+  // before the sale that crossed it. Orders keep arriving and being counted underneath.
+  const hold = createPresentationHold();
+  let lastPicture = null, preparedScene = 0;
+  const onScreen = (e) => e.getClientRects().length > 0;
+  const celebrationHost = {
+    root: wrap,
+    // Only what is on screen: panels the privacy setting removed are never touched, so never brought back.
+    panels: () => [...root.querySelectorAll("header .brand, header .top, .hero, .kpis .card, .week, .pace, .right, #chips, #ad-progress")].filter(onScreen),
+    globe: { look: (v) => globe.look(v), dolly: (v) => globe.dolly(v), disc: () => globe.disc() || { x: innerWidth / 2, y: innerHeight / 2, r: Math.min(innerWidth, innerHeight) * 0.3 } },
+  };
   const revenueStage = createRevenueStage(wrap, {
     privateNumbers: numbersHidden,
     onStart: (milestone, color) => {
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.celebrate(color);
+      if (!milestone.scene && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.celebrate(color);
     },
+    // Ended, cancelled or failed: back to the real total, and the sales that waited land now.
+    onSettle: () => queueMicrotask(() => { if (dead) return; if (hold.release()) refresh(); pump(); }),
+    lite: () => !!globe.software,
+    host: celebrationHost,
   });
   cleanups.push(() => revenueStage.destroy());
 
@@ -161,7 +180,13 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       const b = (byStore[o.store] ??= { rev: 0, n: 0 }); b.rev += o.amount; b.n++;
       if (inFilter(o)) byCc[o.cc || "?"] = (byCc[o.cc || "?"] || 0) + 1;
     }
-    const totals = liveSalesTotals(byStore, S.mode === "live" ? S.sales : null, S.day, keys);
+    // Sales on screen that Shopify's report has not counted yet (see liveSalesTotals).
+    const landed = {};
+    if (S.mode === "live" && S.sales) {
+      for (const o of S.orders.values()) if (S.shown.has(o.id) && !o.id.startsWith("test:") && dayFmt.format(new Date(o.ts)) === S.day) (landed[o.store] ??= []).push([o.ts, o.amount]);
+      for (const list of Object.values(landed)) list.sort((a, b) => a[0] - b[0]);
+    }
+    const totals = liveSalesTotals(byStore, S.mode === "live" ? S.sales : null, S.day, keys, landed);
     byStore = totals.byStore;
     const rev = totals.revenue, n = totals.orders;
     return { list, rev, keys, n, ads, roas: ads > 0 ? rev / ads : null, aov: n ? rev / n : null, sec, prev, prevNow, prevTotal, byStore, byCc,
@@ -174,8 +199,11 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
 
   function refresh({ instant = false } = {}) {
     if (!S.ready || dead) return;
-    const c = compute(), keys = c.keys;
-    observeMilestones(c);
+    const real = compute(), keys = real.keys;
+    observeMilestones(real);
+    // During a sequence the money figures show the picture from before its sale; counts and the list stay live.
+    const c = hold.shown(real);
+    if (!hold.active) lastPicture = { rev: real.rev, byStore: real.byStore, roas: real.roas, aov: real.aov };
     const st = S.byKey[S.filter];
     $("#hero-store").textContent = st ? st.name : "Todas as lojas";
     $("#hero-store").classList.toggle("sn", !!st);
@@ -387,6 +415,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     if (pumping) return;
     pumping = true;
     while (queue.length && S.mode === "live" && !dead) {
+      // A sequence owns the screen: sales that arrive meanwhile are kept and land when it ends.
+      if (revenueStage.staging) { await sleep(250); continue; }
       const { o, opts } = queue.shift();
       celebrate(o, opts);
       await sleep(queue.length > 3 ? 280 : 800);
@@ -406,7 +436,14 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     if (!verified || !S.milestoneAccount) { tracker.reset(); previousRevenue = null; return; }
     const visible = !document.hidden && !replayCtl?.stop && !replayCtl?.skip;
     const moments = tracker.observe(key, c.rev, visible);
-    revenueStage.show(moments, cur, S.mode === "replay" ? "em faturação nesse dia" : "em faturação hoje");
+    const scene = moments.findLast?.((m) => m.scene);
+    if (scene && lastPicture && !numbersHidden() && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      hold.begin(lastPicture, SCENE_AFTER_SALE + revenueCelebrationDuration(scene, false, true) + 15_000);
+    }
+    revenueStage.show(moments, cur, S.mode === "replay" ? "em faturação nesse dia" : "em faturação hoje", SCENE_AFTER_SALE);
+    // Close to a sequence: have its music decoded before the sale that triggers it.
+    const ahead = nextRevenueScene(c.rev);
+    if (ahead && c.rev >= ahead * 0.9 && preparedScene !== ahead && visible) { preparedScene = ahead; revenueStage.prepare(revenueMilestone(ahead), cur); }
     if (!moments.length && visible && S.mode === "live" && previousRevenue !== null &&
       S.passed !== key && c.prevTotal > 0 && previousRevenue <= c.prevTotal && c.rev > c.prevTotal) {
       S.passed = key;
@@ -445,6 +482,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   }
   function showUpsell(order) {
     if (document.hidden || !inFilter(order)) return;
+    // A sale still waiting to land (a sequence is playing) gets its badge when it lands.
+    if (queue.some((q) => q.o.id === order.id)) return;
     // The same quiet badge in live and replay, without a second sale or map animation.
     const row = rowOf(order.id);
     if (row) markPaidUpsell(row);
@@ -592,9 +631,12 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     for (let i = 0; i < list.length; i++) at.push(Math.max(((list[i].ts - start) / (end - start)) * total, i ? at[i - 1] + gap : 0));
     const finish = Math.max(total, at[at.length - 1] + 600);
     const t0 = performance.now();
-    let next = 0, lastPaint = 0;
+    let next = 0, lastPaint = 0, paused = 0, pausedAt = 0;
     while (!ctl.stop && !ctl.skip && !dead) {
-      const e = performance.now() - t0;
+      // A milestone stops the day's clock while it plays, so each one happens at its own sale.
+      if (revenueStage.busy) { pausedAt ||= performance.now(); await new Promise((r) => setTimeout(r, 60)); continue; }
+      if (pausedAt) { paused += performance.now() - pausedAt; pausedAt = 0; }
+      const e = performance.now() - t0 - paused;
       while (next < list.length && at[next] <= e) {
         const event = list[next++];
         if (event.kind === "upsell") showUpsell(event.order);
@@ -630,6 +672,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     S.upsells = new Map((d.upsells || []).map(e => [e.id, e]));
     S.day = d.day; S.prev = d.prev; S.ads = d.ads; S.week = d.week || {}; S.sales = d.sales || null; S.ready = true;
     buildChips(); renderList(); syncMarkers({ fresh: true }); refresh();
+    // once the view has settled, compile the celebration shaders in the background (once per page)
+    setTimeout(() => { if (!dead) revenueStage.warm(cur); }, 2500);
   }
   let loading = null;
   function load() {
@@ -856,6 +900,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     on(document, "visibilitychange", readPacing);
     void readPacing();
   }
+  debug?.({ stage: revenueStage, hold, host: celebrationHost, get state() { return S; }, get globe() { return globe; }, compute, startReplay, stopReplay, root });
   paintSound(); paintNames(); setLive(); paintClock();
   on(window, REVENUE_SOUND_EVENT, paintSound);
   on(window, "storage", paintSound);

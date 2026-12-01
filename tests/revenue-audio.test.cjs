@@ -37,7 +37,7 @@ test("milestones without a dedicated track play the complete BRRR clip and reuse
   const f = setup(t), audio = createRevenueAudio();
   audio.play(revenueMilestone(2000)); await flush(); assert.equal(f.created(), 0); assert.equal(f.requests.length, 0);
   f.doc.dispatchEvent(new Event("pointerdown")); await flush();
-  for (const amount of [5000, 9000, 10000, 11000, 40000]) {
+  for (const amount of [5000, 9000, 11000, 40000]) {
     const before = f.sources.length;
     audio.play(revenueMilestone(amount)); await flush(); assert.equal(f.sources.length, before + 1);
     const source = f.sources.at(-1);

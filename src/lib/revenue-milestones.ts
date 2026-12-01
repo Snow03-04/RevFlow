@@ -1,11 +1,15 @@
 /** Daily revenue milestones, expressed in the currency displayed by the view. */
-export type RevenueMilestone = { amount: number; major: boolean; energy: number };
+/** The three daily totals that get a cinematic sequence instead of the regular celebration. */
+export type RevenueScene = "boat" | "city" | "forest";
+export type RevenueMilestone = { amount: number; major: boolean; energy: number; scene?: RevenueScene };
+const SCENES: Record<number, RevenueScene> = { 5000: "boat", 10000: "city", 20000: "forest" };
 export const REVENUE_MILESTONE_KEY = "revflow.revenue-milestones.v1";
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
 export function revenueMilestone(amount: number): RevenueMilestone {
   const major = amount <= 10_000 || amount % 5_000 === 0;
-  return { amount, major, energy: major ? Math.min(16, amount <= 10_000 ? amount / 1000 : 10 + (amount - 10_000) / 5000) : 3 };
+  const scene = SCENES[amount];
+  return { amount, major, energy: major ? Math.min(16, amount <= 10_000 ? amount / 1000 : 10 + (amount - 10_000) / 5000) : 3, ...(scene ? { scene } : {}) };
 }
 
 export function revenueMilestoneScope(account: string, day: string, currency: string, stores: string[], basis = "total") {
@@ -56,4 +60,17 @@ export function createRevenueMilestoneTracker(storage?: Storage) {
       return Array.from({ length: (reached - previous) / 1000 }, (_, i) => revenueMilestone(previous + (i + 1) * 1000));
     },
   };
+}
+
+/** Several thresholds crossed by one event: a cinematic sequence prevails over the regular
+ * celebrations around it, so one sale never plays two moments on top of each other. */
+export function prevailingMilestones(moments: RevenueMilestone[]): RevenueMilestone[] {
+  const scenes = moments.filter(moment => moment.scene);
+  return scenes.length ? [scenes[scenes.length - 1]] : moments;
+}
+
+/** The next cinematic total above `value`, to prepare its sound and scene ahead of the sale. */
+export function nextRevenueScene(value: number): number | null {
+  for (const amount of Object.keys(SCENES).map(Number).sort((a, b) => a - b)) if (amount > value) return amount;
+  return null;
 }
