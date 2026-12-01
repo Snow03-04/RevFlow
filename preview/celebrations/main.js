@@ -27,6 +27,8 @@ async function boot(total) {
     loadDay: async (day) => sim.pastDay(day, replayTotal),
     subscribe(topic, onMessage, onStatus) { const off = sim.subscribe(onMessage); const id = setTimeout(() => onStatus(true), 120); return () => { clearTimeout(id); off(); }; },
     debug: (h) => { handle = h; window.__globe = h; },
+    // ?admin=1: the button an administrator gets in the app when the preview is switched on in Settings
+    celebrationPreview: params.has("admin"),
   });
   for (let i = 0; i < 200 && !handle?.state.ready; i++) await sleep(50);
   // Start was already clicked: the new view may play at once, as it would after any click in the app

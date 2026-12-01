@@ -273,6 +273,12 @@ header > * { pointer-events: auto; }
 .week .bar.today:hover i { filter: brightness(1.25); }
 .gw.lite #days { background: rgba(11, 14, 19, 0.96); }
 @media (max-width: 1020px) { #days { top: 58px; right: 16px; } }
+/* the celebrations on demand (administrators, when switched on in Settings): the same card as the day menu */
+#demo { position: fixed; z-index: 6; top: 66px; right: 28px; width: min(326px, calc(100vw - 32px)); padding: 13px 8px 8px; display: flex; flex-direction: column;
+  background: rgba(12, 15, 21, 0.92); box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55); animation: daysIn 0.18s ease-out both; }
+.demo-note { margin: 6px 0 0; padding: 10px 8px 4px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.5; color: var(--faint); }
+.gw.lite #demo { background: rgba(11, 14, 19, 0.96); }
+@media (max-width: 1020px) { #demo { top: 58px; right: 16px; } }
 #notice { position: fixed; z-index: 6; left: 50%; bottom: 26px; transform: translateX(-50%); margin: 0; padding: 9px 16px; border-radius: 12px; font-size: 13px;
   color: var(--ink); background: rgba(40, 14, 14, 0.86); border: 1px solid rgba(255, 156, 147, 0.45); }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

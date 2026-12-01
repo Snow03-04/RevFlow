@@ -66,12 +66,13 @@ const SCENE_AFTER_SALE = 950;
 
 /**
  * @param {HTMLElement} host element that receives the shadow root
- * @param {{ loadState: () => Promise<any>, loadDay?: (day: string) => Promise<any>, loadSales?: (signal: AbortSignal) => Promise<any>, loadPacing?: (signal: AbortSignal) => Promise<any>, subscribe: (topic: string, onMessage: (m: any) => void, onStatus: (live: boolean) => void) => () => void, initialStore?: string | null, debug?: (handle: any) => void }} io
+ * @param {{ loadState: () => Promise<any>, loadDay?: (day: string) => Promise<any>, loadSales?: (signal: AbortSignal) => Promise<any>, loadPacing?: (signal: AbortSignal) => Promise<any>, subscribe: (topic: string, onMessage: (m: any) => void, onStatus: (live: boolean) => void) => () => void, initialStore?: string | null, debug?: (handle: any) => void , celebrationPreview?: boolean }} io
  *   `debug` receives a handle on the view for the isolated preview and for tests; the app does not pass it.
+ *   `celebrationPreview` (an administrator's choice in Settings) adds a button that plays the milestone celebrations on demand.
  *   `loadDay` reads a past day (yyyy-mm-dd) as it ended, in the shape `loadState` answers with.
  * @returns {() => void} dispose
  */
-export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, subscribe, initialStore, debug }) {
+export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, subscribe, initialStore, debug, celebrationPreview = false }) {
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${STYLES}</style>${MARKUP}`;
   const $ = (s) => root.querySelector(s);
@@ -153,13 +154,16 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     panels: () => [...root.querySelectorAll("header .brand, header .top, .hero, .kpis .card, .week, .pace, .right, #chips, #ad-progress")].filter(onScreen),
     globe: { look: (v) => globe.look(v), dolly: (v) => globe.dolly(v), disc: () => globe.disc() || { x: innerWidth / 2, y: innerHeight / 2, r: Math.min(innerWidth, innerHeight) * 0.3 } },
   };
+  // A celebration asked for from the preview button: `waiting` while its scene is being built, `playing` until it ends.
+  const demo = { waiting: false, playing: false };
   const revenueStage = createRevenueStage(wrap, {
     privateNumbers: numbersHidden,
     onStart: (milestone, color) => {
+      if (demo.waiting) { demo.waiting = false; notice(""); }
       if (!milestone.scene && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.celebrate(color);
     },
     // Ended, cancelled or failed: back to the real total, and the sales that waited land now.
-    onSettle: () => queueMicrotask(() => { if (dead) return; if (hold.release()) refresh(); pump(); }),
+    onSettle: () => queueMicrotask(() => { if (dead) return; if (!revenueStage.busy) { if (demo.waiting) notice(""); demo.waiting = demo.playing = false; } if (hold.release()) refresh(); pump(); }),
     lite: () => !!globe.software,
     host: celebrationHost,
   });
@@ -851,8 +855,44 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     if (!path.includes($("#days")) && !path.includes($("#btn-replay"))) closeDays();
   }, { passive: true });
 
+  // ---------------------------------------------------------------- the celebrations on demand (an administrator's choice, in Settings)
+  // They play over the live view exactly as a real milestone would, with the milestone's own amount; the account's
+  // figures are not touched, and sales that arrive meanwhile wait and land when the scene ends, as always.
+  let demoOpen = () => false, closeDemo = () => {};
+  if (celebrationPreview) {
+    const button = el("button", "ib"); button.id = "btn-demo"; button.type = "button";
+    button.title = "Tocar uma celebração (preview para administradores)"; button.setAttribute("aria-label", "Tocar uma celebração"); button.setAttribute("aria-haspopup", "dialog"); button.setAttribute("aria-expanded", "false");
+    button.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.2l1.9 4.7 4.9 1.9-4.9 1.9L12 16.4l-1.9-4.7-4.9-1.9 4.9-1.9Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M18.6 14.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8ZM5.2 15.4l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6Z" fill="currentColor"/></svg>';
+    $(".top").insertBefore(button, $("#btn-names"));
+    const menu = el("div", "card"); menu.id = "demo"; menu.hidden = true; menu.setAttribute("role", "dialog"); menu.setAttribute("aria-label", "Preview das celebrações");
+    menu.append(el("b", "days-title", "Preview das celebrações"));
+    const stop = el("button", "day back"); stop.type = "button"; stop.hidden = true; stop.append(el("span", "", "Parar a celebração"), el("em", "", "Esc"));
+    stop.onclick = () => { closeDemo(); revenueStage.cancel(); };
+    menu.append(stop);
+    for (const [amount, name, seconds] of [[5000, "Acordar no barco", 21], [10000, "A cidade dourada", 33], [20000, "A fuga na floresta", 66], [3000, "Um marco normal", 11]]) {
+      const item = el("button", "day"); item.type = "button";
+      item.append(el("span", "", name), el("em", "", `${seconds} s`), el("b", "fig", money0(amount)));
+      item.onclick = () => {
+        closeDemo();
+        if (!S.ready) return;
+        const milestone = revenueMilestone(amount);
+        revenueStage.cancel();
+        demo.playing = true; demo.waiting = !!milestone.scene;
+        if (demo.waiting) notice("A preparar a cena…");
+        revenueStage.show([milestone], cur, "em faturação hoje", 0);
+      };
+      menu.append(item);
+    }
+    menu.append(el("p", "demo-note", "Só os administradores veem este botão. Nada é gravado: a faturação verdadeira fica como está. Esc para parar."));
+    wrap.append(menu);
+    demoOpen = () => !menu.hidden;
+    closeDemo = () => { menu.hidden = true; button.setAttribute("aria-expanded", "false"); };
+    button.onclick = () => { if (demoOpen()) { closeDemo(); return; } closeDays(); stop.hidden = !revenueStage.busy; menu.hidden = false; button.setAttribute("aria-expanded", "true"); };
+    on(window, "pointerdown", (e) => { if (!demoOpen()) return; const path = e.composedPath(); if (!path.includes(menu) && !path.includes(button)) closeDemo(); }, { passive: true });
+  }
+
   $("#btn-sound").onclick = toggleSound;
-  const toggleDays = () => { if (daysOpen()) closeDays(); else openDays(); };
+  const toggleDays = () => { if (daysOpen()) { closeDays(); return; } closeDemo(); openDays(); };
   $("#btn-replay").onclick = toggleDays;
   $("#btn-full").onclick = fullscreen;
   $("#btn-names").onclick = toggleNames;
@@ -909,7 +949,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   on(window, "keydown", (e) => {
     // Inside the shadow root the event's target is the host: the element really typed in heads its path.
     const t = e.composedPath()[0] ?? e.target;
-    if (e.key === "Escape") { if (daysOpen()) closeDays(); else if (S.mode === "replay") stopReplay(); return; }
+    if (e.key === "Escape") { if (demoOpen()) closeDemo(); else if (daysOpen()) closeDays(); else if (demo.playing) revenueStage.cancel(); else if (S.mode === "replay") stopReplay(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey || (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
     armSound();
     const k = e.key.toLowerCase();

@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { GlobeMessage, GlobeOrder, GlobeState } from "@/types/globe";
 import type { PacingReport } from "@/lib/ads/pacing";
+import { celebrationPreview } from "@/lib/appearance";
 
 /**
  * The live globe: today's revenue, a 3D globe and every new order landing on it
@@ -14,7 +15,7 @@ import type { PacingReport } from "@/lib/ads/pacing";
  * list) is a framework-free module mounted in a shadow root, loaded on demand
  * so three.js never reaches the other pages' bundles.
  */
-export function LiveGlobe({ initialStore }: { initialStore?: string | null }) {
+export function LiveGlobe({ initialStore, canPreviewCelebrations = false }: { initialStore?: string | null; canPreviewCelebrations?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -39,6 +40,8 @@ export function LiveGlobe({ initialStore }: { initialStore?: string | null }) {
       if (cancelled || !host.current) return;
       dispose = mountGlobe(host.current, {
         initialStore,
+        // An administrator who switched it on in Settings gets a button that plays the celebrations on demand.
+        celebrationPreview: canPreviewCelebrations && celebrationPreview(),
         loadState: () => read<GlobeState>("/api/live/globe"),
         loadSales: (signal: AbortSignal) => read("/api/live/globe/sales", signal),
         loadPacing: (signal: AbortSignal) => read<PacingReport>("/api/ads/pacing", signal),
@@ -59,7 +62,7 @@ export function LiveGlobe({ initialStore }: { initialStore?: string | null }) {
       cancelled = true;
       dispose?.();
     };
-  }, [initialStore]);
+  }, [initialStore, canPreviewCelebrations]);
 
   return <div ref={host} />;
 }

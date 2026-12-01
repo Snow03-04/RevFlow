@@ -7,6 +7,8 @@ import { SettingsForm } from "@/components/settings/settings-form";
 import { GeminiKeyForm } from "@/components/settings/gemini-key-form";
 import { ThemeAccentPicker } from "@/components/settings/theme-accent-picker";
 import { PrivateFiguresToggle, PrivateGlobeToggle } from "@/components/settings/private-figures-toggle";
+import { CelebrationPreviewToggle } from "@/components/settings/celebration-preview-toggle";
+import { getMembership } from "@/lib/billing/server";
 import { StoreFeeForm } from "@/components/settings/store-fee-form";
 import {
   Card,
@@ -25,6 +27,8 @@ export default async function SettingsPage() {
   const supabase = await createClient();
   const settings = await getSettings(supabase, user.id);
   const hasGeminiKey = !!settings?.gemini_api_key_encrypted;
+  // (the dashboard's layout has already read it for this request: this is the same answer, not a second call)
+  const isAdmin = (await getMembership(user.id)).role === "admin";
   const { data: stores, error: storesError } = await supabase.from("shopify_connections")
     .select("id,shop_name,shop_domain,eu_order_fee_enabled").eq("user_id", user.id).order("shop_name");
 
@@ -105,6 +109,20 @@ export default async function SettingsPage() {
           <PrivateGlobeToggle />
         </CardContent>
       </Card>
+
+      {isAdmin && (
+        <Card className="max-w-3xl">
+          <CardHeader>
+            <CardTitle>Administração</CardTitle>
+            <CardDescription>
+              Só os administradores veem esta secção. A opção fica guardada neste dispositivo.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <CelebrationPreviewToggle />
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="max-w-3xl">
         <CardHeader>

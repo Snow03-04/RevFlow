@@ -9,11 +9,11 @@ import {
 } from "@/lib/appearance";
 
 /**
- * One privacy choice of this device (see deviceSwitch in lib/appearance.ts): it
+ * One choice of this device (see deviceSwitch in lib/appearance.ts): it
  * is written to localStorage and to <html data-…>, so it applies at once and
  * before the next page paints.
  */
-function DeviceSwitch({ title, description, icon, read, write, subscribe }: {
+export function DeviceSwitch({ title, description, icon, read, write, subscribe }: {
   title: string;
   description: string;
   icon: ReactNode;

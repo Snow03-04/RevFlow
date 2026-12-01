@@ -7,6 +7,8 @@ export const ACCENT_EVENT = "revflow:appearance";
 export const PRIVATE_FIGURES_KEY = "revflow-private-figures";
 /** "on" takes every figure off the live globe (see live/globe/engine/privacy.js). A choice of its own: off unless the owner asks. */
 export const PRIVATE_GLOBE_KEY = "revflow-private-globe";
+/** "on" gives an administrator, on the live globe, a button that plays the milestone celebrations on demand (see Settings). */
+export const CELEBRATION_PREVIEW_KEY = "revflow-celebration-preview";
 
 export function isAccent(value: unknown): value is Accent {
   return ACCENTS.includes(value as Accent);
@@ -27,7 +29,7 @@ export const appearanceScript = `(() => {
     try { accent = document.cookie.split('; ').find(c => c.startsWith('${ACCENT_KEY}='))?.split('=')[1]; } catch {}
   }
   document.documentElement.dataset.accent = allowed.includes(accent) ? accent : '${DEFAULT_ACCENT}';
-  for (const [key, name] of [['${PRIVATE_FIGURES_KEY}', 'privateFigures'], ['${PRIVATE_GLOBE_KEY}', 'privateGlobe']]) {
+  for (const [key, name] of [['${PRIVATE_FIGURES_KEY}', 'privateFigures'], ['${PRIVATE_GLOBE_KEY}', 'privateGlobe'], ['${CELEBRATION_PREVIEW_KEY}', 'celebrationPreview']]) {
     let hidden;
     try { hidden = localStorage.getItem(key); } catch {}
     if (hidden !== 'on' && hidden !== 'off') {
@@ -91,7 +93,7 @@ export function subscribeAccent(onChange: () => void) {
  * cookie fallback, mirrored on <html data-…> so it applies before the page
  * paints. Each choice has its own key and never reads another's.
  */
-function deviceSwitch(key: string, name: "privateFigures" | "privateGlobe") {
+function deviceSwitch(key: string, name: "privateFigures" | "privateGlobe" | "celebrationPreview") {
   function saved(): boolean {
     let value: string | null | undefined;
     try { value = localStorage.getItem(key); } catch { /* cookie fallback */ }
@@ -145,3 +147,9 @@ export const subscribePrivateFigures = figures.subscribe;
 export const privateGlobe = globe.read;
 export const setPrivateGlobe = globe.write;
 export const subscribePrivateGlobe = globe.subscribe;
+
+const preview = deviceSwitch(CELEBRATION_PREVIEW_KEY, "celebrationPreview");
+/** Whether this device asked for the celebrations' preview button on the live globe. Only an administrator's globe honours it. */
+export const celebrationPreview = preview.read;
+export const setCelebrationPreview = preview.write;
+export const subscribeCelebrationPreview = preview.subscribe;
