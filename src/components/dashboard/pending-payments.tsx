@@ -3,18 +3,23 @@ import { createClient } from "@/lib/supabase/server";
 import { readPaymentSnapshot, reconcilePayments } from "@/lib/shopify/payments-model";
 import { round2 } from "@/lib/profit";
 import { getSupplierPayables, type PayableStore } from "@/lib/supplier/payables";
+import { reportingSourceIds, type StoreGroup } from "@/lib/reporting-stores";
 
-export async function PendingPayments({ userId, storeId, stores, currency, storePercentages, fxOverride, fxOverrideCurrency, supplierSheetUrl }: {
+export async function PendingPayments({ userId, storeId, stores, currency, storePercentages, fxOverride, fxOverrideCurrency, supplierSheetUrl, groups = [] }: {
   userId: string; storeId?: string; stores: PayableStore[]; currency: string;
   storePercentages: Map<string, number>; fxOverride?: number | null; fxOverrideCurrency?: string | null;
   supplierSheetUrl?: string | null;
+  groups?: StoreGroup[];
 }) {
   const db = await createClient();
   let query = db.from("shopify_payment_accounts").select("shopify_connection_id,snapshot,synced_at,last_error").eq("user_id", userId);
-  if (storeId) query = query.eq("shopify_connection_id", storeId);
+  const sourceIds = storeId ? reportingSourceIds(storeId, groups) : undefined;
+  if (sourceIds) query = query.in("shopify_connection_id", sourceIds);
   const [{ data, error }, supplier] = await Promise.all([
     query,
-    getSupplierPayables({ stores, storeId, currency, percentages: storePercentages, fxOverride, fxOverrideCurrency, sheetUrl: supplierSheetUrl })
+    getSupplierPayables({ stores: sourceIds ? stores.filter(s => sourceIds.includes(s.id)) : stores,
+      storeId: sourceIds && sourceIds.length > 1 ? undefined : storeId, currency,
+      percentages: sourceIds ? new Map(sourceIds.map(id => [id, 100])) : storePercentages, fxOverride, fxOverrideCurrency, sheetUrl: supplierSheetUrl })
       .catch(() => ({ status: "error" as const })),
   ]);
   const totals = new Map<string, { amount: number; transit: number; pending: number }>();
@@ -30,7 +35,7 @@ export async function PendingPayments({ userId, storeId, stores, currency, store
       totals.set(t.currency, total);
     }
   }
-  const partial = covered < (storeId ? 1 : stores.length);
+  const partial = covered < (sourceIds?.length ?? stores.length);
   const personalView = !storeId && stores.some((store) => (storePercentages.get(store.id) ?? 100) !== 100);
   const money = (n: number, currency: string) => new Intl.NumberFormat("pt-PT", { style: "currency", currency }).format(round2(n));
   return <div className="rounded-xl border border-primary/20 bg-primary/5 p-5">

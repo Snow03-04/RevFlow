@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   }
   try {
     const db = await createClient();
-    const state = await readGlobeState(db, user.id, day);
+    const state = await readGlobeState(db, user.id, day, user.user_metadata ?? {});
     return Response.json({ ...state, topic: liveTopic(user.id) }, { headers });
   } catch {
     return Response.json({ error: "Não foi possível ler as encomendas de hoje." }, { status: 503, headers });

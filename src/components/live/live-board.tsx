@@ -7,6 +7,8 @@ import { Logo } from "@/components/brand";
 import { createClient } from "@/lib/supabase/client";
 import { clientEnv } from "@/lib/env";
 import type { LiveStore } from "@/types/live";
+import type { StoreGroup } from "@/lib/reporting-stores";
+import { groupLiveStores } from "@/lib/live/reporting-board";
 import s from "./live-board.module.css";
 
 const columns = [
@@ -41,7 +43,7 @@ function StoreCard({ store, position, hidden, failed }: {
         <h2 id={`store-${store.id}`}>
           {hidden ? <><span className="sr-only">Loja {position}</span><span aria-hidden="true" className={s.mask}>Nome da loja</span></> :
             <a className={s.name} href={handle ? `https://admin.shopify.com/store/${encodeURIComponent(handle)}/analytics/live` : undefined}
-              target="_blank" rel="noopener noreferrer" title="Abrir o Live View na Shopify">{store.name}</a>}
+              target="_blank" rel="noopener noreferrer" title={handle ? "Abrir o Live View na Shopify" : "Vendas das lojas Shopify agrupadas"}>{store.name}</a>}
         </h2>
         <span className={s.status} data-ready={hasPurchases && !failed} title={time ? `${status} · Consultado às ${time}` : status}>
           <i aria-hidden="true" />{hasPurchases ? <time dateTime={reading.readAt}><span className="sr-only">Consultado às </span>{time}</time> : status}
@@ -68,11 +70,12 @@ function StoreCard({ store, position, hidden, failed }: {
   );
 }
 
-export function LiveBoard({ initialStores, initialError, userId }: { initialStores: LiveStore[]; initialError: boolean; userId: string }) {
+export function LiveBoard({ initialStores, initialError, userId, storeGroups = [] }: { initialStores: LiveStore[]; initialError: boolean; userId: string; storeGroups?: StoreGroup[] }) {
   const [stores, setStores] = useState(initialStores);
   const [hidden, setHidden] = useState(true);
   const [failed, setFailed] = useState(initialError);
-  const numberedStores = stores.map((store, index) => ({ store, position: index + 1 }));
+  const reportingStores = groupLiveStores(stores, storeGroups);
+  const numberedStores = reportingStores.map((store, index) => ({ store, position: index + 1 }));
 
   useEffect(() => {
     const cacheKey = `revflow:live:v1:${userId}`;
@@ -183,7 +186,7 @@ export function LiveBoard({ initialStores, initialError, userId }: { initialStor
           </div>
           <div className={s.heading}>
             <h1>Lojas em direto</h1>
-            <p>{(stores.length > 0 || !failed) && <>{stores.length} {stores.length === 1 ? "loja ligada" : "lojas ligadas"}<span aria-hidden="true"> · </span></>}Últimos 10 minutos</p>
+            <p>{(reportingStores.length > 0 || !failed) && <>{reportingStores.length} {reportingStores.length === 1 ? "loja ligada" : "lojas ligadas"}<span aria-hidden="true"> · </span></>}Últimos 10 minutos</p>
           </div>
         </header>
         {failed && <p role="status" className={s.message}>Ligação interrompida. A tentar novamente…</p>}

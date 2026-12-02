@@ -27,6 +27,7 @@ import { sheetShares } from "@/lib/dashboard/store-participation";
 import { selectAllByUser } from "@/lib/supabase/paginate";
 import type { NamedStore } from "@/lib/google/store-labels";
 import type { Tables } from "@/types/database";
+import { groupReportingStores, readStoreGroups, reportingSourceIds, reportingStoreId } from "@/lib/reporting-stores";
 
 export const metadata: Metadata = { title: "P&L" };
 export const dynamic = "force-dynamic";
@@ -67,12 +68,15 @@ export default async function PnlPage({
     getPnlSettings(supabase, user.id),
     selectAllByUser<NamedStore>(supabase, "shopify_connections", "id,shop_name,shop_domain", user.id, (q) => q.order("created_at")),
   ]);
-  const store = stores.find((store) => store.id === sp.store);
+  const groups = readStoreGroups(user.user_metadata ?? {}, stores.map(s => s.id));
+  const reportingStores = groupReportingStores(stores, groups);
+  const store = reportingStores.find(store => store.id === reportingStoreId(sp.store ?? "", groups));
+  const sourceIds = store ? reportingSourceIds(store.id, groups) : undefined;
   if (sp.store && sp.store !== "all" && !store) notFound();
   const storeName = store ? storeLabel(store.shop_name, store.shop_domain) : undefined;
   const year = settings.base_year;
   const currency = settings.currency;
-  const shares = new Map(stores.map((s) => [s.id, sheetShares(user.user_metadata ?? {}, s.id, store?.id)]));
+  const shares = new Map(stores.map((s) => [s.id, sheetShares(user.user_metadata ?? {}, reportingStoreId(s.id, groups), store?.id)]));
   const personal = [...shares.values()].some((s) => s.profit !== 1 || s.expenses !== 1 || s.ads !== 1);
   const defaultFees: PnlFees = {
     feeFb: Number(settings.agency_fee_fb),
@@ -91,7 +95,7 @@ export default async function PnlPage({
   const paymentCoverage = await selectAllByUser<Pick<Tables<"daily_metrics">, "shopify_connection_id" | "orders_count" | "payment_orders_actual" | "payment_orders_estimated" | "supplier_orders_priced" | "supplier_orders_unpriced">>(supabase,
     "daily_metrics", "shopify_connection_id,orders_count,payment_orders_actual,payment_orders_estimated,supplier_orders_priced,supplier_orders_unpriced", user.id,
     q => q.gte("date", range.from).lte("date", range.to));
-  const coverage = paymentCoverage.filter(r => !store || r.shopify_connection_id === store.id)
+  const coverage = paymentCoverage.filter(r => !sourceIds || sourceIds.includes(r.shopify_connection_id ?? ""))
     .reduce((n, r) => ({ actual: n.actual + Number(r.payment_orders_actual ?? 0), estimated: n.estimated + Number(r.payment_orders_estimated ?? 0),
       priced: n.priced + Number(r.supplier_orders_priced ?? 0), unpriced: n.unpriced + Number(r.supplier_orders_unpriced ?? 0),
       unknown: n.unknown + (r.supplier_orders_priced == null || r.supplier_orders_unpriced == null ? Number(r.orders_count) : 0),
@@ -162,7 +166,7 @@ export default async function PnlPage({
     const overrides = await getPnlYearOverrides(supabase, user!.id, year);
     const overrideByMonth = new Map(overrides.map((o) => [o.month, o]));
     const feesByMonth = MONTH_NAMES.map((_, i) => feesFor(overrideByMonth.get(i + 1) ?? null, defaultFees));
-    const { days, googleEstimates: estimates } = await getPnlSheetReport(supabase, user!.id, range, currency, stores, shares, feesByMonth, store?.id);
+    const { days, googleEstimates: estimates } = await getPnlSheetReport(supabase, user!.id, range, currency, stores, shares, feesByMonth, store?.id, sourceIds);
     if (view !== "dashboard") return (
       <>
         <div className="flex items-center justify-between gap-4">

@@ -21,6 +21,7 @@ import { StoreOverview, type OverviewStore } from "./store-overview";
 import { AdSpendProgress } from "./ad-spend-progress";
 import { RevenueCelebration } from "@/components/celebrations/revenue-celebration";
 import { revenueMilestoneScope } from "@/lib/revenue-milestones";
+import { reportingSourceIds, reportingStoreId, type StoreGroup } from "@/lib/reporting-stores";
 
 // Hero KPIs — shown large at the top with accent colors
 const HERO_KPIS: {
@@ -68,6 +69,7 @@ export async function DashboardMetrics({
   expensePercentages = storePercentages,
   adSpendPercentages = expensePercentages,
   overviewStores = [],
+  groups = [],
 }: {
   userId: string;
   storeId?: string; // undefined = all stores combined
@@ -85,6 +87,7 @@ export async function DashboardMetrics({
   expensePercentages?: Map<string, number>;
   adSpendPercentages?: Map<string, number>;
   overviewStores?: OverviewStore[];
+  groups?: StoreGroup[];
 }) {
   const supabase = await createClient();
   const storeRates = await pendingStoreRates;
@@ -97,10 +100,11 @@ export async function DashboardMetrics({
   // independent of the selected financial period.
   const [report, googleWarnings, googleOverspend, activity] = await Promise.all([
     getParticipationReport(supabase, userId, { stores: googleScriptStores, rates: storeRates,
-      percentages: storePercentages, expensePercentages, adSpendPercentages, personalRevenue, current, previous, chart: chartRange, storeId, includeStores: overviewStores.length > 0 }),
+      percentages: storePercentages, expensePercentages, adSpendPercentages, personalRevenue, current, previous, chart: chartRange, storeId, includeStores: overviewStores.length > 0, groups }),
     getGoogleScriptWarnings(supabase, userId, googleScriptStores, current, todayYmd(tz), overviewStores.length ? undefined : storeId, googleAccountMetadata),
-    googleOverspendTotal(supabase, userId, current, currency, storeId, adSpendPercentages),
-    getDashboardStoreActivity(supabase, userId, overviewStores.map((store) => store.id)),
+    storeId ? Promise.all(reportingSourceIds(storeId, groups).map(id => googleOverspendTotal(supabase, userId, current, currency, id, adSpendPercentages))).then(values => values.reduce((a, b) => a + b, 0))
+      : googleOverspendTotal(supabase, userId, current, currency, undefined, adSpendPercentages),
+    getDashboardStoreActivity(supabase, userId, overviewStores.flatMap((store) => reportingSourceIds(store.id, groups))),
   ]);
   const { comparison, series, totalCurrent, googleEstimatedAmount } = report;
   const showPersonalRevenue = personalView && personalRevenue;
@@ -108,7 +112,8 @@ export async function DashboardMetrics({
   const revenueLabel = showPersonalRevenue ? "A minha receita" : personalView ? "Receita total das lojas" : showStoreTotals ? "Receita total da loja" : undefined;
   const profitLabel = personalView ? "O meu lucro estimado" : showStoreTotals ? "Lucro estimado da loja" : undefined;
   const impact = showPersonalRevenue ? comparison.current : totalCurrent;
-  const selectedWarnings = googleWarnings.filter((warning) => !storeId || warning.storeId === storeId);
+  const includesStore = (id: string) => !storeId || reportingSourceIds(storeId, groups).includes(id);
+  const selectedWarnings = googleWarnings.filter((warning) => includesStore(warning.storeId));
   const pendingPersonalSpend = selectedWarnings.some((warning) => storeId || (adSpendPercentages.get(warning.storeId) ?? 100) > 0);
   const hasAdBreakdown = showAdBreakdown || selectedWarnings.length > 0 || totalCurrent.adSpendGoogle !== 0;
 
@@ -118,7 +123,7 @@ export async function DashboardMetrics({
   const roasSeries = series.map((p) => ({ date: p.date, value: p.roas }));
 
   const celebration = current.from === todayYmd(tz) && current.to === current.from &&
-    !report.salesUnavailable.some(id => !storeId || id === storeId) ? (
+    !report.salesUnavailable.some(includesStore) ? (
     <RevenueCelebration value={comparison.current.revenue} currency={currency}
       scope={revenueMilestoneScope(googleScriptStores.map(store => store.id).sort().join(":"), current.from, currency,
         storeId ? [storeId] : googleScriptStores.map(store => store.id),
@@ -128,7 +133,7 @@ export async function DashboardMetrics({
   const dashboard = (
     <div className="space-y-8">
       <section className="space-y-4">
-        {report.salesUnavailable.some(id => !storeId || id === storeId) && <p className="text-xs text-muted-foreground">Vendas Shopify por confirmar · a mostrar o último cálculo disponível.</p>}
+        {report.salesUnavailable.some(includesStore) && <p className="text-xs text-muted-foreground">Vendas Shopify por confirmar · a mostrar o último cálculo disponível.</p>}
         {/* ── Hero KPIs: Revenue · Profit ── */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {HERO_KPIS.map((k) => (
@@ -250,8 +255,8 @@ export async function DashboardMetrics({
   if (!report.overview) return <>{celebration}{dashboard}</>;
   return <>{celebration}<DashboardLayouts dashboard={dashboard} overview={<div className="space-y-6">
     {current.from === todayYmd(tz) && current.to === current.from && <AdSpendProgress storeId={storeId} />}
-    <StoreOverview data={report.overview} stores={overviewStores.map((store) => ({ ...store, inactive: activity.get(store.id) === "inactive" }))}
-      currency={currency} personalRevenue={personalRevenue} pendingStoreIds={[...new Set(googleWarnings.map((warning) => warning.storeId))]} />
+    <StoreOverview data={report.overview} stores={overviewStores.map((store) => ({ ...store, inactive: reportingSourceIds(store.id, groups).every(id => activity.get(id) === "inactive") }))}
+      currency={currency} personalRevenue={personalRevenue} pendingStoreIds={[...new Set(googleWarnings.map((warning) => reportingStoreId(warning.storeId, groups)))]} />
     <GoogleSpendWarning warnings={googleWarnings} estimatedAmount={report.overview.stores.reduce((sum, store) => sum + store.googleEstimatedAmount, 0)} currency={currency} />
   </div>} /></>;
 }

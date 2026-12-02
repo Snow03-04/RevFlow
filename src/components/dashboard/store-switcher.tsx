@@ -21,20 +21,25 @@ const ALL = "all";
  * back from the URL, so it survives refreshes and shareable links.
  */
 export function StoreSwitcher({
-  stores,
+  stores: sourceStores,
+  reportingStores,
 }: {
   stores: { id: string; label: string }[];
+  reportingStores?: { id: string; label: string; sourceIds: string[] }[];
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
+  const reporting = ["/dashboard", "/pnl"].includes(pathname);
+  const stores = reporting && reportingStores ? reportingStores : sourceStores;
 
   // Nothing to switch between until a store is connected.
   if (stores.length === 0) return null;
 
   const overview = pathname === "/dashboard" && searchParams.get("view") === "stores";
-  const current = overview ? ALL : searchParams.get("store") ?? ALL;
+  const selected = searchParams.get("store") ?? ALL;
+  const current = overview ? ALL : reporting ? reportingStores?.find(s => s.sourceIds.includes(selected))?.id ?? selected : selected;
 
   function change(value: string) {
     if (value === current) return;

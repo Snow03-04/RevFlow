@@ -187,7 +187,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     // Sales on screen that Shopify's report has not counted yet (see liveSalesTotals).
     const landed = {};
     if (S.mode === "live" && S.sales) {
-      for (const o of S.orders.values()) if (S.shown.has(o.id) && !o.id.startsWith("test:") && dayFmt.format(new Date(o.ts)) === S.day) (landed[o.store] ??= []).push([o.ts, o.amount]);
+      for (const o of S.orders.values()) if (S.shown.has(o.id) && !o.id.startsWith("test:") && dayFmt.format(new Date(o.ts)) === S.day) (landed[o.sourceStore ?? o.store] ??= []).push([o.ts, o.amount]);
       for (const list of Object.values(landed)) list.sort((a, b) => a[0] - b[0]);
     }
     const totals = liveSalesTotals(byStore, S.mode === "live" ? S.sales : null, S.day, keys, landed);
@@ -668,6 +668,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     $("#cur").textContent = sym(cur);
     $(".odo").classList.toggle("after", AFTER.has(cur));
     S.stores = d.stores; S.byKey = Object.fromEntries(d.stores.map((s) => [s.key, s]));
+    S.filter = d.sourceMap?.[S.filter] ?? S.filter;
     if (S.filter !== "all" && !S.byKey[S.filter]) S.filter = "all";
     paidUpsells.clear();
     d.orders.forEach((o) => paidUpsells.observe(o, false));

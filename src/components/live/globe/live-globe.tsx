@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { GlobeMessage, GlobeOrder, GlobeState } from "@/types/globe";
 import type { PacingReport } from "@/lib/ads/pacing";
 import { celebrationPreview } from "@/lib/appearance";
+import { groupGlobeOrder } from "@/lib/live/reporting-stores";
 
 /**
  * The live globe: today's revenue, a 3D globe and every new order landing on it
@@ -21,6 +22,7 @@ export function LiveGlobe({ initialStore, canPreviewCelebrations = false }: { in
   useEffect(() => {
     let dispose: (() => void) | undefined;
     let cancelled = false;
+    let sourceMap: Record<string, string> = {};
     const supabase = createClient();
     const read = async <T,>(url: string, signal?: AbortSignal): Promise<T> => {
       const response = await fetch(url, { cache: "no-store", signal });
@@ -42,15 +44,15 @@ export function LiveGlobe({ initialStore, canPreviewCelebrations = false }: { in
         initialStore,
         // An administrator who switched it on in Settings gets a button that plays the celebrations on demand.
         celebrationPreview: canPreviewCelebrations && celebrationPreview(),
-        loadState: () => read<GlobeState>("/api/live/globe"),
+        loadState: async () => { const state = await read<GlobeState>("/api/live/globe"); sourceMap = state.sourceMap ?? {}; return state; },
         loadSales: (signal: AbortSignal) => read("/api/live/globe/sales", signal),
         loadPacing: (signal: AbortSignal) => read<PacingReport>("/api/ads/pacing", signal),
         // A past day as it ended (yyyy-mm-dd), to replay it.
-        loadDay: (day: string) => read<GlobeState>(`/api/live/globe?day=${encodeURIComponent(day)}`),
+        loadDay: async (day: string) => { const state = await read<GlobeState>(`/api/live/globe?day=${encodeURIComponent(day)}`); sourceMap = state.sourceMap ?? {}; return state; },
         subscribe(topic: string, onMessage: (message: GlobeMessage) => void, onStatus: (live: boolean) => void) {
           const channel = supabase.channel(topic, { config: { broadcast: { self: false } } })
-            .on("broadcast", { event: "order" }, ({ payload }) => onMessage({ t: "order", o: payload as GlobeOrder, test: (payload as GlobeOrder).test === true }))
-            .on("broadcast", { event: "update" }, ({ payload }) => onMessage({ t: "update", o: payload as GlobeOrder }))
+            .on("broadcast", { event: "order" }, ({ payload }) => onMessage({ t: "order", o: groupGlobeOrder(payload as GlobeOrder, sourceMap), test: (payload as GlobeOrder).test === true }))
+            .on("broadcast", { event: "update" }, ({ payload }) => onMessage({ t: "update", o: groupGlobeOrder(payload as GlobeOrder, sourceMap) }))
             .on("broadcast", { event: "cancel" }, ({ payload }) => onMessage({ t: "cancel", id: String((payload as { id?: unknown }).id ?? "") }))
             .subscribe(status => onStatus(status === "SUBSCRIBED"));
           return () => { void supabase.removeChannel(channel); };

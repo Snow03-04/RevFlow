@@ -4,12 +4,14 @@ import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import {
   getSettings,
   getStoreFxRates,
+  getShopifyConnections,
 } from "@/lib/queries";
 import { getParticipationReport } from "./report";
 import { dashboardRanges } from "@/lib/date";
 import { readParticipation, usesPersonalRevenue } from "./store-participation";
 import { resolveShopifyToken } from "@/lib/shopify/auth";
 import { fetchShopifySessions } from "@/lib/shopify/analytics";
+import { readStoreGroups, reportingSourceIds, reportingStoreId } from "@/lib/reporting-stores";
 
 export interface WinStats {
   revenue: number;
@@ -44,22 +46,23 @@ export async function getShareWinStats(
   const settings = await getSettings(supabase, user.id);
   const currency = settings?.currency ?? "USD";
   const tz = settings?.timezone ?? "UTC";
+  const stores = await getShopifyConnections(supabase, user.id);
+  const groups = readStoreGroups(user.user_metadata ?? {}, stores.map(s => s.id));
+  if (storeId && !stores.some(s => s.id === storeId)) return null;
+  if (storeId) storeId = reportingStoreId(storeId, groups);
 
-  // Per-store FX + the store to read sessions from, together. `.limit(1)` (not
-  // `.maybeSingle()`) because a multi-store account has several active
-  // connections — maybeSingle errors on >1 row and silently killed the real
-  // session count.
+  // Read every physical source in the selected reporting store, so its session
+  // count uses the same Shopify sources as its revenue and conversion rate.
   let connections = supabase.from("shopify_connections")
     .select("id,shop_domain, access_token, auth_type, client_id")
     .eq("user_id", user.id).eq("status", "active");
-  if (storeId) connections = connections.eq("id", storeId);
+  if (storeId) connections = connections.in("id", reportingSourceIds(storeId, groups));
   const [storeRates, { data: conns }] = await Promise.all([
     getStoreFxRates(supabase, user.id, currency, settings?.fx_rate_override),
-    connections.order("created_at", { ascending: true }).limit(1),
+    connections.order("created_at", { ascending: true }),
   ]);
-  const conn = conns?.[0];
   const metadata = user.user_metadata ?? {};
-  const shares = new Map([...storeRates.keys()].map(id => [id, readParticipation(metadata, id)]));
+  const shares = new Map([...storeRates.keys()].map(id => [id, readParticipation(metadata, reportingStoreId(id, groups))]));
   const personalRevenue = !storeId && usesPersonalRevenue(metadata) && [...shares.values()].some(value => value !== 100);
 
 
@@ -67,14 +70,15 @@ export async function getShareWinStats(
 
   /** Real, bot-filtered Shopify sessions — best-effort, never blocking. */
   async function realSessions(): Promise<number | null> {
-    if (!conn?.access_token) return null;
+    if (!conns?.length) return null;
     try {
-      return await fetchShopifySessions(
+      const values = await Promise.all(conns.map(async conn => fetchShopifySessions(
         conn.shop_domain,
         await resolveShopifyToken(conn),
         current.from,
         current.to,
-      );
+      )));
+      return values.every(value => value != null) ? values.reduce<number>((sum, value) => sum + Number(value), 0) : null;
     } catch {
       return null; // keep the estimate
     }
@@ -83,7 +87,7 @@ export async function getShareWinStats(
   // The metrics read and the (slow) analytics call run CONCURRENTLY — the card
   // used to wait for ShopifyQL only after everything else had finished.
   const [comparison, real] = await Promise.all([
-    getParticipationReport(supabase, user.id, { stores: [], rates: storeRates, percentages: shares, current, previous, chart: current, storeId, personalRevenue }).then(report => report.comparison),
+    getParticipationReport(supabase, user.id, { stores, groups, rates: storeRates, percentages: shares, current, previous, chart: current, storeId, personalRevenue }).then(report => report.comparison),
     realSessions(),
   ]);
 

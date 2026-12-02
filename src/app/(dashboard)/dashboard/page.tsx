@@ -18,6 +18,7 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { PendingPayments } from "@/components/dashboard/pending-payments";
 import { readStoreParticipation, usesPersonalRevenue } from "@/lib/dashboard/store-participation";
 import { readStoreHistory } from "@/lib/trackers/lifetime";
+import { groupReportingStores, readStoreGroups, reportingStoreId } from "@/lib/reporting-stores";
 
 export const metadata: Metadata = { title: "Dashboard" };
 export const dynamic = "force-dynamic";
@@ -47,15 +48,18 @@ export default async function DashboardPage({
   ]);
   // Resolve the selected store from the URL; an unknown/stale id falls back to
   // "all stores" (undefined) so a bad link never shows an empty dashboard.
-  const storeId = shopify.some((s) => s.id === sp.store) ? sp.store : undefined;
+  const groups = readStoreGroups(user.user_metadata ?? {}, shopify.map(s => s.id));
+  const reportingStores = groupReportingStores(shopify, groups);
+  const storeId = shopify.some((s) => s.id === sp.store) ? reportingStoreId(sp.store!, groups) : undefined;
   const currency = settings?.currency ?? "USD";
   const tz = settings?.timezone ?? "UTC";
   const personalRevenue = usesPersonalRevenue(user.user_metadata ?? {});
-  const participationStores = shopify.map((store) => ({ id: store.id, name: store.shop_name || store.shop_domain,
+  const participationStores = reportingStores.map((store) => ({ id: store.id, name: store.shop_name || store.shop_domain,
     ...readStoreParticipation(user.user_metadata ?? {}, store.id) }));
-  const storePercentages = new Map(participationStores.map((store) => [store.id, store.percentage]));
-  const expensePercentages = new Map(participationStores.map((store) => [store.id, store.expenseOverride ?? store.percentage]));
-  const adSpendPercentages = new Map(participationStores.map((store) => [store.id, store.adSpendOverride ?? store.expenseOverride ?? store.percentage]));
+  const sourceShares = shopify.map(store => ({ id: store.id, ...readStoreParticipation(user.user_metadata ?? {}, reportingStoreId(store.id, groups)) }));
+  const storePercentages = new Map(sourceShares.map(store => [store.id, store.percentage]));
+  const expensePercentages = new Map(sourceShares.map(store => [store.id, store.expenseOverride ?? store.percentage]));
+  const adSpendPercentages = new Map(sourceShares.map(store => [store.id, store.adSpendOverride ?? store.expenseOverride ?? store.percentage]));
   // Per-store base→display rates — each store's rows are converted by its own
   // rate before summing, so a EUR + HUF mix totals correctly.
   // Start FX now; the metrics boundary awaits it while the page controls render.
@@ -114,9 +118,9 @@ export default async function DashboardPage({
         from={sp.from}
         to={sp.to}
         rangeLabel={rangeLabel}
-        storeCount={shopify.length}
+        storeCount={reportingStores.length}
         footer={<Suspense fallback={null}>
-          <PendingPayments userId={user.id} storeId={storeId} stores={shopify} currency={currency}
+          <PendingPayments userId={user.id} storeId={storeId} groups={groups} stores={shopify} currency={currency}
             storePercentages={expensePercentages} fxOverride={settings?.fx_rate_override}
             fxOverrideCurrency={settings?.fx_override_currency} supplierSheetUrl={settings?.supplier_sheet_url} />
         </Suspense>}
@@ -127,6 +131,7 @@ export default async function DashboardPage({
         >
           <DashboardMetrics
             userId={user.id}
+            groups={groups}
             storeId={storeId}
             storeRates={storeRates}
             currency={currency}
@@ -141,7 +146,7 @@ export default async function DashboardPage({
             personalRevenue={personalRevenue}
             expensePercentages={expensePercentages}
             adSpendPercentages={adSpendPercentages}
-            overviewStores={shopify.map((store) => ({ id: store.id, domain: store.shop_domain, status: store.status,
+            overviewStores={reportingStores.map((store) => ({ id: store.id, domain: store.sourceIds.length > 1 ? `${store.sourceIds.length} lojas Shopify` : store.shop_domain, status: store.status,
               name: (store.status === "revoked" ? readStoreHistory(user.user_metadata ?? {}, store.id)?.periods.at(-1)?.name : null)
                 || store.shop_name || store.shop_domain }))}
           />

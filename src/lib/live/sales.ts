@@ -2,6 +2,8 @@ import type { SalesReport } from "@/lib/shopify/sales-report";
 export type GlobeSales = {
   day: string; at: number; currency: string; timeZone: string; unavailable: string[];
   daily: Record<string, Record<string, { amount: number; n: number }>>;
+  sourceDaily?: Record<string, Record<string, { amount: number; n: number }>>;
+  sourceMap?: Record<string, string>;
 };
 export function globeSales(report: SalesReport, day: string): GlobeSales {
   const daily: GlobeSales["daily"] = {};
@@ -22,7 +24,17 @@ export const REPORT_LAG_MS = 15 * 60_000;
  * absorbs them. `landed` lists each store's orders on screen as [time, amount], oldest first.
  */
 export function liveSalesTotals(byStore: Record<string, { rev: number; n: number }>, sales: GlobeSales | null, day: string, keys: string[],
-  landed: Record<string, [number, number][]> = {}) {
+  landed: Record<string, [number, number][]> = {}): { byStore: Record<string, { rev: number; n: number }>; revenue: number; orders: number } {
+  if (sales?.sourceDaily && sales.sourceMap && sales.day === day) {
+    const sourceTotals = Object.fromEntries(Object.entries(landed).map(([id, values]) => [id, { rev: values.reduce((n, [, amount]) => n + amount, 0), n: values.length }]));
+    const physical = liveSalesTotals(sourceTotals, { ...sales, daily: sales.sourceDaily, sourceDaily: undefined, sourceMap: undefined }, day, [], landed).byStore;
+    const grouped: Record<string, { rev: number; n: number }> = Object.fromEntries(keys.map(id => [id, { rev: 0, n: 0 }]));
+    for (const [source, value] of Object.entries(physical)) {
+      const id = sales.sourceMap[source] ?? source;
+      const sum = grouped[id] ??= { rev: 0, n: 0 }; sum.rev += value.rev; sum.n += value.n;
+    }
+    return { byStore: grouped, revenue: keys.reduce((n, id) => n + (grouped[id]?.rev ?? 0), 0), orders: keys.reduce((n, id) => n + (grouped[id]?.n ?? 0), 0) };
+  }
   const result = Object.fromEntries(Object.entries(byStore).map(([id, value]) => [id, { ...value }]));
   if (sales?.day === day) for (const [id, value] of Object.entries(sales.daily[day] ?? {})) {
     const late = (landed[id] ?? []).slice(value.n).filter(([ts]) => ts >= sales.at - REPORT_LAG_MS);

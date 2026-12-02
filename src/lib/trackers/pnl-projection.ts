@@ -14,12 +14,12 @@ import { calcPnlDay, type PnlFees, type PnlSheetDay, type PnlReportDay } from ".
 type PnlMetric = Pick<Tables<"daily_metrics">, "date" | "shopify_connection_id" | "gross_revenue" |
   "shipping_revenue" | "refunds" | "product_cost" | "payment_fees" | "payment_adjustment" | "ad_spend_meta" | "ad_spend_google" | "orders_count"> & { eu_order_fees?: number };
 
-function readPnlMetrics(db: SupabaseClient<Database>, userId: string, range: DateRange, storeId?: string) {
+function readPnlMetrics(db: SupabaseClient<Database>, userId: string, range: DateRange, storeId?: string, sourceIds?: string[]) {
   return selectAllByUser<PnlMetric>(db, "daily_metrics",
     "date,shopify_connection_id,gross_revenue,shipping_revenue,refunds,product_cost,eu_order_fees,payment_fees,payment_adjustment,ad_spend_meta,ad_spend_google,orders_count",
     userId, (q) => {
       q = q.gte("date", range.from).lte("date", range.to);
-      return storeId ? q.eq("shopify_connection_id", storeId) : q;
+      return sourceIds ? q.in("shopify_connection_id", sourceIds) : storeId ? q.eq("shopify_connection_id", storeId) : q;
     });
 }
 
@@ -145,15 +145,16 @@ export function projectParticipationDays(metrics: PnlMetric[], estimates: Google
 }
 
 export async function getPnlSheetReport(db: SupabaseClient<Database>, userId: string, range: DateRange, currency: string,
-  stores: NamedStore[], shares: Map<string, StoreShares>, feesByMonth: PnlFees[], storeId?: string): Promise<{
+  stores: NamedStore[], shares: Map<string, StoreShares>, feesByMonth: PnlFees[], storeId?: string, sourceIds?: string[]): Promise<{
     days: PnlReportDay[]; googleEstimates: Record<string, number>;
   }> {
   const { data: settings, error } = await db.from("settings").select("currency,fx_rate_override").eq("user_id", userId).maybeSingle();
   if (error) throw error;
   const iso = ({ "€": "EUR", "$": "USD", "£": "GBP" } as Record<string, string>)[currency] ?? currency;
-  const [metrics, rates] = await Promise.all([readPnlMetrics(db, userId, range, storeId),
+  const ownedSources = sourceIds?.filter(id => stores.some(store => store.id === id));
+  const [metrics, rates] = await Promise.all([readPnlMetrics(db, userId, range, storeId, ownedSources),
     getStoreFxRates(db, userId, iso, settings?.fx_rate_override, true, settings?.currency ?? iso)]);
-  const estimates = await getGoogleSpendEstimates(db, userId, stores, range, rates, storeId);
+  const estimates = await getGoogleSpendEstimates(db, userId, ownedSources ? stores.filter(s => ownedSources.includes(s.id)) : stores, range, rates, ownedSources ? undefined : storeId);
   if (!storeId && [...shares.values()].some((s) => s.profit !== 1 || s.expenses !== 1 || s.ads !== 1))
     return projectParticipationDays(metrics, estimates, rates, shares, feesByMonth);
   const googleEstimates: Record<string, number> = {};

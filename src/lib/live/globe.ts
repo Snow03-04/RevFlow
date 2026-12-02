@@ -11,6 +11,8 @@ import { globeSales } from "@/lib/live/sales";
 import { readUpsellHistory } from "@/lib/live/upsell-history";
 import type { GlobeUpsell } from "@/lib/live/replay-events";
 import type { GlobeOrder, GlobeState, GlobeStore } from "@/types/globe";
+import { readStoreGroups } from "@/lib/reporting-stores";
+import { groupGlobeState } from "./reporting-stores";
 
 type DB = SupabaseClient<Database>;
 type Settings = Pick<Tables<"settings">, "currency" | "timezone" | "fx_rate_override" | "fx_override_currency">;
@@ -67,7 +69,7 @@ type OrderRow = Pick<Tables<"orders">, "shopify_connection_id" | "shopify_order_
  * that past day as it ended, for the view to replay: its orders, the day
  * before it as the pace, the week that led to it and what it spent on ads.
  */
-export async function readGlobeState(db: DB, userId: string, day?: string | null): Promise<GlobeState> {
+export async function readGlobeState(db: DB, userId: string, day?: string | null, metadata: Record<string, unknown> = {}): Promise<GlobeState> {
   const now = Date.now();
   const [settingsResult, storesResult] = await Promise.all([
     db.from("settings").select("currency,timezone,fx_rate_override,fx_override_currency").eq("user_id", userId).maybeSingle(),
@@ -157,5 +159,5 @@ export async function readGlobeState(db: DB, userId: string, day?: string | null
   });
   const sales = globeSales(await readSalesReport(db, userId, { from: addDaysYmd(today, -7), to: today }), today);
   for (const [date, values] of Object.entries(sales.daily)) if (date !== today) week[date] = { ...week[date], ...values };
-  return { now: Date.now(), day: today, start, end, timeZone, currency: upper(settings.currency) ?? "EUR", stores, orders: todayOrders, upsells, prev, week, ads, sales };
+  return groupGlobeState({ now: Date.now(), day: today, start, end, timeZone, currency: upper(settings.currency) ?? "EUR", stores, orders: todayOrders, upsells, prev, week, ads, sales }, readStoreGroups(metadata, storeIds));
 }

@@ -5,6 +5,8 @@ export interface GlobeOrder {
   /** `<store id>:<Shopify order id>` — the same key from a webhook and from the database. */
   id: string;
   store: string;
+  /** Physical source retained when several Shopify stores share one brand. */
+  sourceStore?: string;
   num: string;
   /** When Shopify processed it (ms since epoch). */
   ts: number;
@@ -42,6 +44,7 @@ export interface GlobeStore {
 }
 
 export interface GlobeState {
+  sourceMap?: Record<string, string>;
   sales?: import("@/lib/live/sales").GlobeSales;
   now: number;
   /** The day on screen in the account's timezone (yyyy-mm-dd): today, or the past day asked for. */

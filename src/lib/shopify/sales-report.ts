@@ -60,10 +60,11 @@ async function readRange(conn: any, range: DateRange, currency: string, timeZone
   return value;
 }
 
-export async function readSalesReport(db: SupabaseClient<Database>, userId: string, range: DateRange, storeId?: string): Promise<SalesReport> {
+export async function readSalesReport(db: SupabaseClient<Database>, userId: string, range: DateRange, storeId?: string | string[]): Promise<SalesReport> {
   let query = db.from("shopify_connections").select("id,user_id,shop_domain,access_token,auth_type,client_id,updated_at,reporting_base_currency")
     .eq("user_id", userId).in("status", ["active", "error"]);
-  if (storeId) query = query.eq("id", storeId);
+  if (Array.isArray(storeId)) query = query.in("id", storeId);
+  else if (storeId) query = query.eq("id", storeId);
   const [connections, settings] = await Promise.all([query, db.from("settings")
     .select("currency,timezone,fx_rate_override,fx_override_currency").eq("user_id", userId).maybeSingle()]);
   if (connections.error || settings.error) throw new Error("Could not read sales settings");

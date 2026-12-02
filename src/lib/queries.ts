@@ -90,7 +90,7 @@ export async function metricsRows(
   supabase: DB,
   userId: string,
   range: DateRange,
-  storeId?: string,
+  storeId?: string | string[],
 ): Promise<Tables<"daily_metrics">[]> {
   // No storeId → every store's rows (several per day); callers sum them for the
   // "all stores" view. With storeId → just that store's one-row-per-day series.
@@ -101,7 +101,8 @@ export async function metricsRows(
     userId,
     (q) => {
       let query = q.gte("date", range.from).lte("date", range.to);
-      if (storeId) query = query.eq("shopify_connection_id", storeId);
+      if (Array.isArray(storeId)) query = query.in("shopify_connection_id", storeId);
+      else if (storeId) query = query.eq("shopify_connection_id", storeId);
       return query.order("date", { ascending: true });
     },
   );

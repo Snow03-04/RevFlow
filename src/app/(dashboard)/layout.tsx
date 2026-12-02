@@ -11,6 +11,7 @@ import { storeLabel } from "@/lib/utils";
 import { getShopifyConnections } from "@/lib/queries";
 import { getMembership, hasAccess } from "@/lib/billing/server";
 import { SubscriptionNotifications } from "@/components/subscriptions/subscription-notifications";
+import { groupReportingStores, readStoreGroups } from "@/lib/reporting-stores";
 
 export default async function DashboardLayout({
   children,
@@ -35,6 +36,8 @@ export default async function DashboardLayout({
     id: s.id,
     label: storeLabel(s.shop_name, s.shop_domain),
   }));
+  const groups = readStoreGroups(user.user_metadata ?? {}, stores.map(s => s.id));
+  const reportingOptions = groupReportingStores(stores, groups).map(s => ({ id: s.id, label: storeLabel(s.shop_name, s.shop_domain), sourceIds: s.sourceIds }));
 
   return (
     <DataRefreshProvider key={user.id}>
@@ -46,7 +49,7 @@ export default async function DashboardLayout({
             <div className="lg:hidden">
               <Logo showText={false} />
             </div>
-            <StoreSwitcher stores={storeOptions} />
+            <StoreSwitcher stores={storeOptions} reportingStores={reportingOptions} />
             <span className="hidden truncate text-sm text-muted-foreground xl:inline">
               Olá{profile?.full_name ? `, ${profile.full_name.split(" ")[0]}` : ""}
             </span>

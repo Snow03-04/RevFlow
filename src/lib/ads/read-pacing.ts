@@ -13,6 +13,7 @@ import { readBudgetSnapshots, currentBudget } from "@/lib/google/budget-snapshot
 import { getScriptAccounts } from "@/lib/google/script-accounts";
 import { readGoogleAccountState } from "@/lib/google/account-monitoring";
 import { sumPacing, type PacingAccount, type PacingReport } from "./pacing";
+import { groupReportingStores, readStoreGroups, reportingStoreId } from "@/lib/reporting-stores";
 
 type DB = SupabaseClient<Database>;
 type Amounts = { budget: number | null; forecast?: number | null; firstDayExtra?: number | null; spent: number; currency: string; observedAt?: string };
@@ -88,10 +89,12 @@ export async function readAdSpendPacing(db: DB, userId: string, metadata: Record
   // A failed connection query must not masquerade as an account with no ads.
   if (connections.unavailableAdPlatforms.length) for (const id of stores.length ? stores.map(s => s.id) : [null]) jobs.push(Promise.resolve(unknown(id)));
   const accounts = await Promise.all(jobs);
+  const groups = readStoreGroups(metadata, stores.map(s => s.id));
   const shares = new Map(stores.map(store => {
-    const p = readStoreParticipation(metadata, store.id);
+    const p = readStoreParticipation(metadata, reportingStoreId(store.id, groups));
     return [store.id, p.adSpendOverride ?? p.expenseOverride ?? p.percentage] as const;
   }));
   return { day, currency, timeZone, total: sumPacing(accounts, shares), full: sumPacing(accounts),
-    stores: Object.fromEntries(stores.map(s => [s.id, sumPacing(accounts, new Map(), s.id)])) };
+    stores: Object.fromEntries(groupReportingStores(stores, groups).map(s => [s.id,
+      sumPacing(accounts.filter(a => a.storeId && s.sourceIds.includes(a.storeId)))])) };
 }

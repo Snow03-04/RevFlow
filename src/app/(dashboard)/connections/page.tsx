@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, Megaphone, Chrome } from "lucide-react";
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import { getConnections } from "@/lib/queries";
 import { storeLabel } from "@/lib/utils";
+import { groupReportingStores, readStoreGroups, reportingStoreId } from "@/lib/reporting-stores";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { ConnectShopify } from "@/components/connections/connect-shopify";
 import { ConnectShopifyToken } from "@/components/connections/connect-shopify-token";
@@ -68,6 +69,8 @@ export default async function ConnectionsPage({
   const sp = await searchParams;
 
   const { shopify, meta, google } = await getConnections(supabase, user.id);
+  const groups = readStoreGroups(user.user_metadata ?? {}, shopify.map(store => store.id));
+  const reportingStores = groupReportingStores(shopify, groups);
   const googleAccounts = (await Promise.all(shopify.map(async store =>
     (await getScriptAccounts(supabase, user.id, store)).map(account => ({
       storeId: store.id, storeName: storeLabel(store.shop_name, store.shop_domain), customerId: account.customerId,
@@ -75,7 +78,7 @@ export default async function ConnectionsPage({
     })),
   ))).flat();
   // Ad accounts can be attributed to one of these Shopify stores.
-  const storeOptions = shopify.map((s) => ({
+  const storeOptions = reportingStores.map((s) => ({
     id: s.id,
     label: storeLabel(s.shop_name, s.shop_domain),
   }));
@@ -144,7 +147,17 @@ export default async function ConnectionsPage({
           <CardContent className="space-y-4">
             {shopify.length > 0 ? (
               <div className="space-y-3">
-                {shopify.map((c) => (
+                {reportingStores.map((store) => (
+                  <div key={store.id} className="space-y-3">
+                    {store.sourceIds.length > 1 && (
+                      <div className="px-1 text-sm font-medium">
+                        {store.shop_name}
+                        <p className="text-xs font-normal text-muted-foreground">
+                          {store.sourceIds.length} lojas Shopify · vendas somadas, uma ligação de publicidade
+                        </p>
+                      </div>
+                    )}
+                    {shopify.filter(source => store.sourceIds.includes(source.id)).map(c => (
                   <ConnectionCard
                     key={c.id}
                     provider="shopify"
@@ -157,6 +170,8 @@ export default async function ConnectionsPage({
                     lastSyncedAt={c.last_synced_at}
                     error={c.last_sync_error}
                   />
+                    ))}
+                  </div>
                 ))}
                 <div className="border-t border-border pt-4">
                   <ConnectShopify />
@@ -212,7 +227,7 @@ export default async function ConnectionsPage({
                     lastSyncedAt={c.last_synced_at}
                     error={c.last_sync_error}
                     stores={storeOptions}
-                    storeId={c.shopify_connection_id}
+                    storeId={c.shopify_connection_id ? reportingStoreId(c.shopify_connection_id, groups) : null}
                   />
                 ))}
                 <div className="border-t border-border pt-4">
@@ -261,7 +276,7 @@ export default async function ConnectionsPage({
                     lastSyncedAt={c.last_synced_at}
                     error={c.last_sync_error}
                     stores={storeOptions}
-                    storeId={c.shopify_connection_id}
+                    storeId={c.shopify_connection_id ? reportingStoreId(c.shopify_connection_id, groups) : null}
                   />
                 ))}
                 <div className="border-t border-border pt-4">
