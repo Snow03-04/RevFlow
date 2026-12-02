@@ -24,6 +24,7 @@ import {
 } from "@/lib/supplier/actions";
 import { RangeCalculator } from "@/components/supplier/range-calculator";
 import { SheetDiff } from "@/components/supplier/sheet-diff";
+import { parseSheetRef, withSupplierTab } from "@/lib/supplier/reference";
 import { formatCurrency } from "@/lib/utils";
 
 export function SupplierPanel({ data }: { data: SupplierData | null }) {
@@ -40,18 +41,10 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
   const [tabs, setTabs] = useState<SheetTab[]>([]);
   const [loadingTabs, startTabs] = useTransition();
 
-  const hasCosts = !!data?.url && (data.paidCount > 0 || data.unpaidCount > 0 || !!data.outOfStockCount);
+  const savedSelection = url.trim() === (data?.url ?? "") && storeId === (data?.storeId ?? "");
+  const hasCosts = savedSelection && !!data?.url && (data.paidCount > 0 || data.unpaidCount > 0 || !!data.outOfStockCount);
   const total = (data?.paidTotal ?? 0) + (data?.unpaidTotal ?? 0);
-  const gid = url.match(/[#&?]gid=(\d+)/)?.[1] ?? "0";
-
-  /** Point the link at another tab of the same spreadsheet. */
-  function withGid(next: string): string {
-    const base = url
-      .split("#")[0]
-      .replace(/[?&]gid=\d+/g, "")
-      .replace(/[?&]$/, "");
-    return `${base}#gid=${next}`;
-  }
+  const gid = parseSheetRef(url)?.gid ?? "";
 
   function loadTabs() {
     setError(null);
@@ -61,7 +54,7 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
       setTabs(t);
       if (t.length === 0)
         setError(
-          "Não consegui listar os separadores. Confirma a partilha do link, ou cola o link já com o separador aberto (#gid=…).",
+          "Não consegui listar os separadores. Confirma a partilha do link, ou cola o link já com o separador aberto (gid no Google ou sheet no Feishu).",
         );
     });
   }
@@ -124,9 +117,9 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
       </div>}
       {/* Sheet link */}
       <div className="space-y-3 rounded-xl border border-border bg-card p-5">
-        <label className="text-sm font-medium">Link da Google Sheet</label>
+        <label className="text-sm font-medium">Link da sheet do fornecedor</label>
         <p className="text-xs text-muted-foreground">
-          Partilha a sheet como <b>Qualquer pessoa com o link → Visualizador</b>
+          Google Sheets ou Feishu: partilha a sheet como <b>Qualquer pessoa com o link → Visualizador</b>
           . Colunas: <code>order</code>, <code>cost</code>, <code>states</code>{" "}
           (vazio = por pagar). Sem linha de cabeçalho, assume-se essa mesma
           ordem: encomenda, custo, estado.
@@ -134,8 +127,9 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://docs.google.com/spreadsheets/d/…"
+            disabled={loadingTabs || saving}
+            onChange={(e) => { setUrl(e.target.value); setTabs([]); }}
+            placeholder="Link de Google Sheets ou Feishu Sheets"
             className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-primary/50"
           />
           <button
@@ -152,7 +146,7 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
           </button>
           <button
             onClick={save}
-            disabled={saving || (!!url.trim() && !storeId)}
+            disabled={saving || loadingTabs || (!!url.trim() && (!storeId || (tabs.length > 0 && !tabs.some(tab => tab.gid === gid))))}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             {saving ? (
@@ -174,10 +168,11 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
             </label>
             <select
               id="supplier-tab"
-              value={gid}
-              onChange={(e) => setUrl(withGid(e.target.value))}
+              value={tabs.some(tab => tab.gid === gid) ? gid : ""}
+              onChange={(e) => setUrl(withSupplierTab(url, e.target.value))}
               className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
             >
+              <option value="" disabled>Seleciona um separador</option>
               {tabs.map((t) => (
                 <option key={t.gid} value={t.gid}>
                   {t.name}
@@ -197,11 +192,12 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
           >
-            <ExternalLink className="h-3.5 w-3.5" /> Abrir a sheet
+            <ExternalLink className="h-3.5 w-3.5" /> Abrir a sheet guardada
           </a>
         )}
         {msg && <p className="text-xs text-emerald-500">{msg}</p>}
-        {(error || data?.error) && (
+        {!savedSelection && <p className="text-xs text-muted-foreground">Ligação ainda não guardada. Seleciona o separador e a loja antes de guardar e aplicar os custos.</p>}
+        {(error || (savedSelection && data?.error)) && (
           <p className="flex items-start gap-1.5 text-xs text-rose-500">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{" "}
             {error || data?.error}
@@ -229,18 +225,18 @@ export function SupplierPanel({ data }: { data: SupplierData | null }) {
         <p className="text-xs text-muted-foreground">
           O custo exato da sheet tem prioridade por encomenda, paga ou por
           pagar. As encomendas sem custo na sheet usam os custos configurados.
-          {data?.mixedCurrencies
+          {savedSelection && (data?.mixedCurrencies
             ? ` Cada encomenda mantém a moeda indicada na sheet; os totais são apresentados em ${currency}.`
-            : ` Os valores da sheet estão em ${currency}.`}
+            : ` Os valores da sheet estão em ${currency}.`)}
         </p>
-        {!!data?.ignoredSummaryCount && <p className="text-xs text-muted-foreground">
+        {savedSelection && !!data?.ignoredSummaryCount && <p className="text-xs text-muted-foreground">
           {data.ignoredSummaryCount} linhas de total ignoradas. Os totais a pagar resumem os custos das encomendas e não são somados novamente.
         </p>}
         <p className="text-xs text-muted-foreground">
-          {data?.autoSync ? "Sincronização automática ativa: a sheet é atualizada com cada sincronização da loja." : "Guarda a ligação com a loja selecionada para ativar a sincronização automática."}
-          {data?.pendingRefresh && " Há um recálculo pendente; a próxima sincronização volta a tentar."}
+          {savedSelection && data?.autoSync ? "Sincronização automática ativa: a sheet é atualizada com cada sincronização da loja." : "Guarda a ligação com a loja selecionada para ativar a sincronização automática."}
+          {savedSelection && data?.pendingRefresh && " Há um recálculo pendente; a próxima sincronização volta a tentar."}
         </p>
-        {!!data?.unpricedCount && <p className="text-xs text-amber-500">
+        {savedSelection && !!data?.unpricedCount && <p className="text-xs text-amber-500">
           {data.unpricedCount} encomendas na sheet ainda sem preço.
           {!!data.outOfStockCount && <> {data.outOfStockCount} com “out of stock”: estimativa de 30% do valor vendido.</>}
           {data.unpricedCount > (data.outOfStockCount ?? 0) && <> Nas restantes, o RevFlow estima pelo histórico do produto, quantidade e combinações já cotadas. Sem histórico suficiente, usa os custos configurados.</>}

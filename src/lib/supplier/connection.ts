@@ -1,13 +1,13 @@
-import { parseSheetRef } from "./sheet";
+import { parseSheetRef, supplierSheetUrl, supplierSourceRef } from "./reference";
 
-/** Keep the saved value a valid Google URL for older installations. App-only
+/** Keep the saved value a valid supplier URL, preserving existing Google links. App-only
  * fragment fields bind a tab to an owned store without a database migration. */
 export function supplierConnections(value: string | null | undefined): SupplierConnection[] {
   const ref = value ? parseSheetRef(value) : null;
   if (!ref) return [];
   const fragment = new URLSearchParams(new URL(value!).hash.slice(1));
   const legacy = {
-    url: `https://docs.google.com/spreadsheets/d/${ref.id}/edit#gid=${ref.gid}`,
+    url: supplierSheetUrl(ref),
     storeId: fragment.get("revflow_store"),
     pendingRefresh: fragment.get("revflow_pending") === "1",
   };
@@ -19,10 +19,10 @@ export function supplierConnections(value: string | null | undefined): SupplierC
   const stores = new Set<string>(), tabs = new Set<string>();
   return rows.map((row) => {
     const tab = typeof row?.url === "string" ? parseSheetRef(row.url) : null;
-    if (!tab || typeof row.storeId !== "string" || !row.storeId || stores.has(row.storeId) || tabs.has(`${tab.id}:${tab.gid}`))
+    if (!tab || typeof row.storeId !== "string" || !row.storeId || stores.has(row.storeId) || tabs.has(supplierSourceRef(tab)))
       throw new Error("Ligações do fornecedor repetidas ou inválidas.");
-    stores.add(row.storeId); tabs.add(`${tab.id}:${tab.gid}`);
-    return { url: `https://docs.google.com/spreadsheets/d/${tab.id}/edit#gid=${tab.gid}`,
+    stores.add(row.storeId); tabs.add(supplierSourceRef(tab));
+    return { url: supplierSheetUrl(tab),
       storeId: row.storeId, pendingRefresh: row.pendingRefresh === true };
   });
 }
@@ -36,10 +36,13 @@ export function supplierConnection(value: string | null | undefined, storeId?: s
 
 export function supplierConnectionUrl(url: string, storeId: string, pendingRefresh = false) {
   const ref = parseSheetRef(url);
-  if (!ref) throw new Error("Link de fornecedor inválido.");
-  const fragment = new URLSearchParams({ gid: ref.gid, revflow_store: storeId });
+  if (!ref || (ref.provider === "feishu" && !ref.gid)) throw new Error("Seleciona um separador válido da sheet do fornecedor.");
+  const canonical = new URL(supplierSheetUrl(ref));
+  const fragment = new URLSearchParams(canonical.hash.slice(1));
+  fragment.set("revflow_store", storeId);
   if (pendingRefresh) fragment.set("revflow_pending", "1");
-  return `https://docs.google.com/spreadsheets/d/${ref.id}/edit#${fragment}`;
+  canonical.hash = fragment.toString();
+  return canonical.toString();
 }
 
 function serialize(connections: SupplierConnection[]) {

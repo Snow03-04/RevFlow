@@ -6,6 +6,7 @@ import { selectAllByUser, selectAllIn } from "@/lib/supabase/paginate";
 import { refreshCostDependents } from "@/lib/cogs/refresh";
 import { resolveFx } from "@/lib/fx";
 import { fetchSupplierCosts, parseSheetRef, type SupplierCosts } from "./sheet";
+import { supplierSourceRef } from "./reference";
 import { buildSupplierPlan } from "./plan";
 import { supplierRowCurrency } from "./currency";
 import { supplierConnection, supplierConnections, upsertSupplierConnection } from "./connection";
@@ -162,7 +163,7 @@ async function runSync(db: DB, userId: string, options: {
   ]);
   if (!costs) throw new Error("Não consegui ler a sheet. Os custos anteriores foram mantidos.");
   const ref = parseSheetRef(connection.url)!;
-  const sourceRef = `${ref.id}:${ref.gid}`;
+  const sourceRef = supplierSourceRef(ref);
   // A matching order number cannot identify a store. Never silently move a tab
   // to another store, or combine an old tab's invoices with a replacement tab.
   const assigned = supplierConnections(settings.supplier_sheet_url)
@@ -204,7 +205,7 @@ async function runSync(db: DB, userId: string, options: {
   for (const [number, row] of costs.byOrder) remembered.set(number,
     { ...row, currency: supplierRowCurrency(row, costs, settings.currency) });
   // Validate the current sheet independently; remembered rows must not hide an
-  // empty or invalid response from Google.
+  // empty or invalid supplier response.
   if (costs.errors.length) throw new Error(costs.errors.join(" "));
   if (!costs.byOrder.size && !costs.outOfStockOrders?.length) throw new Error("A sheet não tem encomendas com custo. Os custos anteriores foram mantidos.");
   // Sheet totals of eligible EU orders include the fee; learn prices without it.

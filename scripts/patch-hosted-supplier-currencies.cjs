@@ -19,6 +19,17 @@ function block(source, name) {
   return source.slice(start, end);
 }
 function compile(name) {
+  if (name === 'sheet') {
+    // Keep the public-provider adapters isolated from the deployed worker's
+    // existing helper names. The same reader runs in Next and in Deno.
+    const result = require('esbuild').buildSync({
+      stdin: { contents: 'export * from "./src/lib/supplier/sheet"; export * from "./src/lib/supplier/reference";', resolveDir: root, loader: 'ts' },
+      bundle: true, write: false, format: 'iife', globalName: 'RevFlowSupplierSheet',
+      platform: 'browser', target: 'es2022', conditions: ['react-server'], minifyWhitespace: true, legalComments: 'none',
+    });
+    return '// src/lib/supplier/sheet.ts\n' + result.outputFiles[0].text.trim() + '\n' +
+      'var { parseSheetRef, fetchSupplierCosts, parseSupplierCsv, parseSupplierAmount, listSheetTabs, supplierSourceRef, supplierSheetUrl, supplierWorkbookRef, withSupplierTab } = RevFlowSupplierSheet;\n';
+  }
   let source = fs.readFileSync(path.join(root, `src/lib/supplier/${name}.ts`), 'utf8');
   const ast = ts.createSourceFile(name + '.ts', source, ts.ScriptTarget.Latest, true);
   const imports = ast.statements.filter(ts.isImportDeclaration);

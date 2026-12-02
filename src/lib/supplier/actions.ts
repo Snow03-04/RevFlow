@@ -10,6 +10,7 @@ import {
 import { selectAllByUser } from "@/lib/supabase/paginate";
 import { syncSupplierCosts } from "./sync";
 import { supplierConnection, supplierConnections, removeSupplierConnection } from "./connection";
+import { supplierWorkbookRef } from "./reference";
 import { supplierRates, supplierRowCurrency, supplierRowRate, supplierTotals } from "./currency";
 import type { Tables } from "@/types/database";
 import { planSupplierRefresh, runSupplierRefreshPhase, type SupplierRefreshPlan, type SupplierRefreshPhase } from "./refresh";
@@ -35,8 +36,10 @@ export async function saveSupplierSheetUrl(
   const db = await createClient();
   const trimmed = url.trim();
   if (trimmed && !parseSheetRef(trimmed))
-    return { ok: false, error: "Isso não parece um link de Google Sheets." };
+    return { ok: false, error: "Usa um link de Google Sheets ou Feishu Sheets." };
   if (trimmed) {
+    const ref = parseSheetRef(trimmed)!;
+    if (ref.provider === "feishu" && !ref.gid) return { ok: false, error: "Seleciona o separador Feishu em Ver separadores antes de guardar." };
     const costs = await fetchSupplierCosts(trimmed);
     if (!costs)
       return {
@@ -325,8 +328,9 @@ export async function getSupplierData(selectedStoreId?: string): Promise<Supplie
   const connections = supplierConnections(settings?.supplier_sheet_url);
   const connection = supplierConnection(settings?.supplier_sheet_url, selectedStoreId);
   const tabsBySheet = new Map<string, SheetTab[]>();
-  await Promise.all([...new Set(connections.map((c) => parseSheetRef(c.url)!.id))].map(async (id) => {
-    tabsBySheet.set(id, await listSheetTabs(`https://docs.google.com/spreadsheets/d/${id}/edit`));
+  const workbooks = new Map(connections.map(c => [supplierWorkbookRef(parseSheetRef(c.url)!), c.url]));
+  await Promise.all([...workbooks].map(async ([id, url]) => {
+    tabsBySheet.set(id, await listSheetTabs(url));
   }));
   const base: SupplierData = {
     url: connection?.url ?? null,
@@ -346,7 +350,7 @@ export async function getSupplierData(selectedStoreId?: string): Promise<Supplie
       if (!store) return [];
       const ref = parseSheetRef(c.url)!;
       return [{ storeId: store.id, storeName: store.shop_name || store.shop_domain, url: c.url,
-        tabName: tabsBySheet.get(ref.id)?.find((t) => t.gid === ref.gid)?.name ?? `Separador ${ref.gid}` }];
+        tabName: tabsBySheet.get(supplierWorkbookRef(ref))?.find((t) => t.gid === ref.gid)?.name ?? `Separador ${ref.gid}` }];
     }),
     stores: stores.map((s) => ({
       id: s.id,

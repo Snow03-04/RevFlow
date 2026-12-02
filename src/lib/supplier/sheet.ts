@@ -1,7 +1,10 @@
 import "server-only";
+import { parseSheetRef } from "./reference";
+import { fetchFeishuCsv, listFeishuTabs } from "./feishu";
+export { parseSheetRef } from "./reference";
 
 /**
- * Read a supplier cost sheet (a Google Sheet) as CSV. The sheet must be shared
+ * Read public Google Sheets and Feishu supplier sheets through one CSV parser. The sheet must be shared
  * "anyone with the link can view" — then the export endpoint returns it as CSV
  * without any OAuth. Expected columns (header row, in any order):
  *   order  | cost            | states
@@ -29,22 +32,6 @@ export interface SupplierCosts {
   outOfStockOrders?: string[];
   /** Batch totals, including totals accidentally sharing an order-number row. */
   summaryRows?: { order: string | null; cost: number; currency?: string | null; matchedOrders: number; componentOrders?: string[] }[];
-}
-
-/** Extract the spreadsheet id + gid from any Google Sheets URL. */
-export function parseSheetRef(url: string): { id: string; gid: string } | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "https:" || parsed.hostname !== "docs.google.com")
-    return null;
-  const id = parsed.pathname.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/)?.[1];
-  if (!id) return null;
-  const gid = url.match(/[#&?]gid=(\d+)/)?.[1] ?? "0";
-  return { id, gid };
 }
 
 /** Very small CSV parser (handles quoted fields with commas). */
@@ -109,6 +96,9 @@ export async function fetchSupplierCosts(
 ): Promise<SupplierCosts | null> {
   const ref = parseSheetRef(url);
   if (!ref) return null;
+  if (ref.provider === "feishu") {
+    try { return parseSupplierCsv(await fetchFeishuCsv(ref)); } catch { return null; }
+  }
 
   // Export the displayed cell values, including currency symbols. The gviz
   // query endpoint infers one type per column and drops minority text values
@@ -341,6 +331,7 @@ export async function listSheetTabs(url: string): Promise<SheetTab[]> {
   const ref = parseSheetRef(url);
   if (!ref) return [];
   try {
+    if (ref.provider === "feishu") return await listFeishuTabs(ref);
     const res = await fetch(
       `https://docs.google.com/spreadsheets/d/${ref.id}/htmlview`,
       { cache: "no-store", signal: AbortSignal.timeout(15000) },
