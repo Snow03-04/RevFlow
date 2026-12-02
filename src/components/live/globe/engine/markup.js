@@ -36,7 +36,7 @@ export const MARKUP = /* html */ `
         <small id="sales-source" class="sales-source"></small>
       </div>
       <div class="kpis">
-        <div class="card"><span>Encomendas</span><b id="k-orders">0</b></div>
+        <div class="card"><span>Encomendas</span><b id="k-orders">0</b><small id="k-upsell" hidden></small></div>
         <div class="card"><span>ROAS</span><b id="k-roas">–</b></div>
         <div class="card"><span>Gasto em anúncios</span><b id="k-ads">0</b><small id="k-ads-sub">&nbsp;</small></div>
         <div class="card"><span>Ticket médio</span><b id="k-aov">–</b><small id="k-last">&nbsp;</small></div>

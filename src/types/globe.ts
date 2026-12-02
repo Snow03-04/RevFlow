@@ -28,8 +28,9 @@ export interface GlobeOrder {
   revision?: number;
   /** Current item quantity. Optional for orders stored before this was recorded. */
   units?: number;
-  /** Confirmed additional payments: transaction id and actual payment time. */
-  upsells?: [string, number][];
+  /** Confirmed additional payments: transaction id, actual payment time and, when it was recorded,
+   * what the payment added in the order's own currency. */
+  upsells?: [id: string, paidAt: number, amount?: number][];
   /** A Shopify test order: drawn as a rehearsal and never counted. Only on Realtime messages. */
   test?: boolean;
 }

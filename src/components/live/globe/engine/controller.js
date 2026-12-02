@@ -9,7 +9,7 @@ import { createRevenueMilestoneTracker, revenueMilestoneScope, revenueMilestone,
 import { createRevenueStage } from "@/components/celebrations/revenue-stage";
 import { REVENUE_SOUND_EVENT, revenueCelebrationDuration } from "@/components/celebrations/revenue-audio";
 import { createPresentationHold } from "@/lib/live/presentation-hold";
-import { createPaidUpsellTracker, hasPaidUpsell } from "@/lib/live/paid-upsell";
+import { createPaidUpsellTracker, paidUpsellSummary } from "@/lib/live/paid-upsell";
 import { liveSalesTotals, globeRevenueParts } from "@/lib/live/sales";
 import { createGlobe } from "./scene";
 import { Odometer, tween } from "./odometer";
@@ -60,7 +60,7 @@ const dayLong = (ymd, ref) => {
   catch { return `${dayShort(ymd)}/${ymd.slice(0, 4)}`; }
 };
 const weekday = (ymd) => { try { return new Intl.DateTimeFormat("pt-PT", { timeZone: "UTC", weekday: "short" }).format(noon(ymd)).replace(".", ""); } catch { return ""; } };
-const stubGlobe = { strike: () => sleep(500), setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, look() {}, dolly() {}, disc: () => null, destroy() {}, software: false };
+const stubGlobe = { strike: () => sleep(500), upsell() {}, setMarkers() {}, addMarker() {}, removeMarker() {}, setHeat() {}, celebrate() {}, setHome() {}, look() {}, dolly() {}, disc: () => null, destroy() {}, software: false };
 // The sale is heard and seen before its sequence takes the screen.
 const SCENE_AFTER_SALE = 950;
 
@@ -113,6 +113,39 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   const viewNow = () => S.vnow ?? now();
   const inFilter = (o) => S.filter === "all" || o.store === S.filter;
   const accent = () => (S.filter === "all" ? "#a9d9f9" : S.byKey[S.filter]?.color || "#a9d9f9");
+
+  // ---------------------------------------------------------------- AfterSell: paid post-purchase offers
+  // While a day replays, an offer only counts once the day's clock has reached its payment.
+  const upsellClock = () => (S.mode === "replay" ? S.vnow ?? -Infinity : Infinity);
+  /** The day's payments by order, for a pass over many orders. */
+  function upsellsByOrder() {
+    const index = new Map();
+    for (const e of S.upsells.values()) { const list = index.get(e.order.id); if (list) list.push(e); else index.set(e.order.id, [e]); }
+    return index;
+  }
+  /** An order's paid offers up to `at`: how many, and what they added in the display currency (null when it was not recorded). */
+  function upsellOf(o, at = upsellClock(), index = null) {
+    const u = paidUpsellSummary(o, index ? index.get(o.id) || [] : S.upsells.values(), at);
+    const rate = o.total > 0 ? o.amount / o.total : 1;
+    return { count: u.count, extra: u.extra == null ? null : u.extra * rate, last: u.last == null ? null : u.last * rate };
+  }
+  const upsellTitle = (u) => (u.count > 1 ? `AfterSell: ${u.count} ofertas pagas` : "AfterSell: oferta paga depois da compra") + (u.extra == null || numbersHidden() ? "" : ` · +${money2(u.extra, cur)}`);
+  /** Under the number of orders: how many of them took an offer and what the offers added. Hidden on a day without any. */
+  function paintUpsells() {
+    const line = $("#k-upsell"), at = upsellClock(), index = upsellsByOrder();
+    let n = 0, amount = 0, known = true, total = 0;
+    const add = (o) => { const u = upsellOf(o, at, index); if (!u.count) return; n++; if (u.extra == null) known = false; else amount += u.extra; };
+    for (const o of S.orders.values()) if (S.shown.has(o.id) && inFilter(o) && !o.id.startsWith("test:")) { total++; add(o); }
+    // a payment today on an order placed before midnight
+    for (const [id, events] of index) if (!S.orders.has(id) && inFilter(events[0].order)) add(events[0].order);
+    line.hidden = !n;
+    if (!n) { line.textContent = ""; line.removeAttribute("title"); return; }
+    const share = total ? Math.round((n / total) * 100) : 0;
+    line.title = privateGlobe() ? "Encomendas com uma oferta AfterSell paga" : `${n} de ${total} encomendas pagaram uma oferta AfterSell (${share}${NB}%)`;
+    line.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 6.4 6 3l3.4 3.4M2.6 10 6 6.6 9.4 10"/></svg>';
+    line.append("AfterSell ", el("span", "fig", String(n)));
+    if (known && amount > 0) line.append(el("em", "", "·"), el("span", "fig", "+" + money0(amount)));
+  }
 
   let grid = null;
   function centerOf(cc) {
@@ -225,6 +258,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     if (c.aov == null) { aov.textContent = "–"; aov._v = undefined; } else tween(aov, c.aov, (v) => money0(v));
     paintSubs(c);
     paintSpend();
+    paintUpsells();
 
     // pace against the day before (yesterday, or the eve of the day being replayed)
     const pct = $("#pace-pct"), eve = away ? "a véspera" : "ontem";
@@ -292,7 +326,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     const max = top[0]?.[1] || 1;
     globe.setHeat(Object.fromEntries(top.map(([cc, n]) => [cc, 0.4 + 0.6 * (n / max)])), accent());
     const empty = $("#empty");
-    empty.hidden = S.mode === "replay" || c.n > 0 || $("#orders").children.length > 0;
+    empty.hidden = S.mode === "replay" || c.n > 0 || !!$("#orders").querySelector("li:not(.up-warm)");
     if (!empty.hidden && !S.stores.length) empty.textContent = "Ainda não tens nenhuma loja ligada. Liga uma em Connections e as encomendas caem aqui.";
   }
   function paintSubs(c = compute()) {
@@ -311,7 +345,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   const shortNum = (o) => { const m = /(\d+)\s*$/.exec(o.num || ""); return m ? "#" + m[1] : o.num || "#"; };
   const rowOf = (id) => $("#orders").querySelector(`[data-id="${CSS.escape(id)}"]`);
 
-  function rowEl(o, { fresh = false, test = false, upsell = false } = {}) {
+  /** `upsell`: mark it even before its payment is in the day's record; `upsellAt`: the instant its offers are counted at. */
+  function rowEl(o, { fresh = false, test = false, upsell = false, upsellAt } = {}) {
     const st = S.byKey[o.store];
     const li = el("li", "row" + (fresh ? " fresh" : ""));
     li.dataset.id = o.id;
@@ -328,8 +363,12 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     l2.append(o.title ? document.createTextNode(o.title + (o.more ? ` +${o.more}` : "")) : el("span", "sn", st.name));
     if (o.cur && o.cur !== cur) l2.append(" · ", el("span", "fig", money2(o.total, o.cur)));
     li.append(badge, l1, l2, el("span", "amt", money0(o.amount)));
-    if (upsell || hasPaidUpsell(o, S.upsells.values(), S.mode === "replay" ? S.vnow ?? -Infinity : Infinity)) markPaidUpsell(li);
+    const up = upsellOf(o, upsellAt);
+    if (upsell || up.count) markUpsell(li, up);
     return li;
+  }
+  function markUpsell(li, up, fresh = false) {
+    markPaidUpsell(li, { count: Math.max(1, up.count), amount: up.extra == null ? "" : "+" + money0(up.extra), title: upsellTitle(up), fresh });
   }
   function renderList() {
     const ul = $("#orders");
@@ -354,10 +393,11 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     setTimeout(() => li.remove(), 520);
   }
 
-  const markerOf = (o) => { const [lat, lng] = geo(o); return { id: o.id, lat, lng, color: S.byKey[o.store].color, eur: o.amount, dim: !inFilter(o) }; };
+  /** `up`: the order's point wears the AfterSell orbit. */
+  const markerOf = (o, at, index) => { const [lat, lng] = geo(o); return { id: o.id, lat, lng, color: S.byKey[o.store].color, eur: o.amount, dim: !inFilter(o), up: upsellOf(o, at, index).count > 0 }; };
   function syncMarkers(opts) {
-    const list = [...S.orders.values()].filter((o) => S.shown.has(o.id));
-    globe.setMarkers(list.map(markerOf), opts);
+    const list = [...S.orders.values()].filter((o) => S.shown.has(o.id)), at = upsellClock(), index = upsellsByOrder();
+    globe.setMarkers(list.map((o) => markerOf(o, at, index)), opts);
     const mine = list.filter(inFilter).map(geo);
     if (mine.length) {
       const la = mine.reduce((a, p) => a + p[0], 0) / mine.length, lo = mine.reduce((a, p) => a + p[1], 0) / mine.length;
@@ -465,6 +505,8 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       if (dead || !S.orders.has(o.id)) return; // cancelled meanwhile
       S.shown.add(o.id);
       if (vis && !rowOf(o.id)) addRow(o, { test });
+      // its offer was paid while the comet was still in flight: the point lands wearing the orbit
+      if (!test && upsellOf(o).count) globe.addMarker(markerOf(o));
       refresh();
       if (vis) { const aov = compute().aov || o.amount || 1; sound.sale(clamp(o.amount / (aov * 3), 0, 1)); }
     };
@@ -484,43 +526,72 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     }
     if (test) setTimeout(() => removeOrder(o.id), 15000);
   }
-  function showUpsell(order) {
-    if (document.hidden || !inFilter(order)) return;
-    // A sale still waiting to land (a sequence is playing) gets its badge when it lands.
+  /**
+   * A paid AfterSell, at the moment its payment is confirmed (live) or reached (replay). It is the same order, never a
+   * second sale: no comet, no sound, no camera move. Its row gets the mark with a mint light crossing it, the total
+   * counts up from `from` when that is known, and on the globe the order's point puts on its orbit and throws two soft rings.
+   * `ts`: the payment's instant, for a replay whose clock is about to reach it.
+   */
+  function showUpsell(order, { ts = -Infinity, from = null } = {}) {
+    if (document.hidden || !inFilter(order) || !S.byKey[order.store]) return;
+    // A sale still waiting to land (a sequence is playing) gets its mark when it lands.
     if (queue.some((q) => q.o.id === order.id)) return;
-    // The same quiet badge in live and replay, without a second sale or map animation.
-    const row = rowOf(order.id);
-    if (row) markPaidUpsell(row);
-    else addRow(order, { upsell: true });
+    const o = S.orders.get(order.id) ?? order, at = Math.max(upsellClock(), ts), up = upsellOf(o, at);
+    const row = rowOf(o.id) ?? addRow(o, { upsell: true, upsellAt: at });
+    markUpsell(row, up, true);
+    const amt = row.querySelector(".amt");
+    if (amt && from != null && Math.abs(from - o.amount) > 0.005) { amt._v = from; tween(amt, o.amount, (v) => money0(v), { ms: 800 }); }
+    paintUpsells();
+    // A milestone sequence owns the screen: the list is enough.
+    if (revenueStage.staging) return;
+    // The label says what this payment added; a replay's sales already fill the globe with theirs.
+    const label = S.mode === "live" ? { amount: up.last == null ? "" : "+" + money0(up.last), name: "AfterSell" } : null;
+    globe.upsell({ ...markerOf(o, at), up: true }, { label });
   }
-  function rememberUpsells(order, show = false) {
+  // The first arrival a page ever plays stalls it for a quarter of a second, while the browser builds what the light
+  // crossing a row needs inside the faded list. That price is paid once, as the page settles: one arrival is played
+  // where the list is, all but invisible. (Measured: 264 ms at the first real payment without it, none with it.)
+  let upsellWarm = false;
+  function warmUpsellArrival() {
+    if (upsellWarm || dead || document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    upsellWarm = true;
+    const li = el("li", "row up-warm");
+    li.setAttribute("aria-hidden", "true");
+    li.append(shopifyBadge(), el("div", "l1"), el("div", "l2"), el("span", "amt", NB));
+    markPaidUpsell(li, { fresh: true });
+    $("#orders").append(li);
+    setTimeout(() => li.remove(), 1600);
+  }
+  /** Keep an order's payments of the day on screen. Returns whether one of them is new to this view. */
+  function rememberUpsells(order) {
     let added = false;
     for (const [transaction, ts] of order.upsells || []) {
       if (dayFmt.format(new Date(ts)) !== S.day) continue;
       const id = order.id + ":" + transaction;
       if (S.upsells.has(id)) continue;
       S.upsells.set(id, { id, ts, order: { ...order } }); added = true;
-      if (show && S.mode === "live") showUpsell(order);
     }
     return added;
   }
-  /** Update the same row immediately; a paid addition gets a quiet green badge. */
+  /** Update the same row immediately; a paid addition gets its mark (see showUpsell). */
   function revalue(old, next) {
-    const confirmed = rememberUpsells(next, true);
+    const before = old.amount;
+    const confirmed = rememberUpsells(next);
     const event = paidUpsells.observe(next, S.mode === "live");
     if (next.upsells) event.upsell = confirmed;
-    if (!event.accepted) return;
+    if (!event.accepted) { if (confirmed && S.mode === "live") showUpsell(old); return; }
     if (event.upsell && !next.upsells) {
-      const id = `local:${next.id}:${next.revision || now()}`;
-      S.upsells.set(id, { id, ts: now(), order: { ...next } });
+      // No payment record came with it: this view saw the paid basket grow, by this much.
+      const id = `local:${next.id}:${next.revision || now()}`, grew = next.total - old.total;
+      S.upsells.set(id, { id, ts: now(), order: { ...next }, ...(next.cur === old.cur && grew > 0.005 ? { amount: grew } : {}) });
     }
     Object.assign(old, next);
     if (S.shown.has(old.id)) {
-      rowOf(old.id)?.replaceWith(rowEl(old, { upsell: event.upsell }));
+      rowOf(old.id)?.replaceWith(rowEl(old));
       globe.addMarker(markerOf(old));
       refresh();
     }
-    if (event.upsell && !next.upsells) showUpsell(old);
+    if (event.upsell && S.mode === "live") showUpsell(old, { from: before });
   }
   function removeOrder(id) {
     if (dead || !S.orders.delete(id)) return;
@@ -643,7 +714,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       const e = performance.now() - t0 - paused;
       while (next < list.length && at[next] <= e) {
         const event = list[next++];
-        if (event.kind === "upsell") showUpsell(event.order);
+        if (event.kind === "upsell") showUpsell(event.order, { ts: event.ts });
         else celebrate(event.order, { replay: true });
       }
       // virtual clock: interpolate between launches so the time on screen matches the orders
@@ -679,6 +750,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     buildChips(); renderList(); syncMarkers({ fresh: true }); refresh();
     // once the view has settled, compile the celebration shaders in the background (once per page)
     setTimeout(() => { if (!dead) revenueStage.warm(cur); }, 2500);
+    setTimeout(warmUpsellArrival, 4200);
   }
   let loading = null;
   function load() {
@@ -732,14 +804,14 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       if (old) { revalue(old, m.o); return; }
       if (!S.byKey[m.o.store]) { load(); return; } // a store connected after this view opened
       if (m.o.ts && dayFmt.format(new Date(m.o.ts)) !== S.day) return;
-      rememberUpsells(m.o, true);
+      rememberUpsells(m.o);
       paidUpsells.observe(m.o, false);
       S.orders.set(m.o.id, m.o);
       enqueue(m.o, { test: !!m.test });
     } else if (m.t === "update" && m.o?.id) {
       const old = S.orders.get(m.o.id);
       if (old) revalue(old, m.o);
-      else if (S.byKey[m.o.store]) rememberUpsells(m.o, true); // a payment can belong to an earlier order
+      else if (S.byKey[m.o.store] && rememberUpsells(m.o) && S.mode === "live") showUpsell(m.o); // a payment can belong to an earlier order
     } else if (m.t === "cancel" && m.id) removeOrder(m.id);
   }
 

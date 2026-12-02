@@ -1,6 +1,7 @@
 import type { GlobeOrder } from "@/types/globe";
 
-export type GlobeUpsell = { id: string; ts: number; order: GlobeOrder };
+/** `amount` (the order's own currency) is only set on a payment the view inferred itself, before its record arrived. */
+export type GlobeUpsell = { id: string; ts: number; order: GlobeOrder; amount?: number };
 export type ReplayEvent = { ts: number; kind: "order" | "upsell"; order: GlobeOrder; id: string };
 
 export function replayEvents(orders: GlobeOrder[], upsells: GlobeUpsell[], start: number, end: number): ReplayEvent[] {

@@ -259,7 +259,10 @@ test("a successful upsell charge is stored with its payment time; retries need n
   const result = await run(t, charge, { topic: "order_transactions/create" });
   assert.equal(result.response.status, 200);
   assert.deepEqual(refetched, ["orders/9001"]);
-  assert.deepEqual(result.pushed[0].payload.upsells, [["123", Date.parse(charge.processed_at)]]);
+  // The live view also learns what the payment added: here the growth of the paid basket, as this charge names no amount.
+  assert.deepEqual(result.pushed[0].payload.upsells, [["123", Date.parse(charge.processed_at), 783.2]]);
+  assert.deepEqual(histories[0].events, [["123", Date.parse(charge.processed_at)]], "stored events stay [id, time]");
+  assert.deepEqual(histories[0].paid.ups, { 123: 783.2 });
   assert.equal(recomputes.length, 0);
   storedOrder.globe = histories[0];
   const repeated = await run(t, charge, { topic: "order_transactions/create" });

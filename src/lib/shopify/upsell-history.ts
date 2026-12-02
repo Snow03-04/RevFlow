@@ -1,6 +1,7 @@
 import "server-only";
 import { serverEnv } from "@/lib/env";
 import { paidAfterSellEvents, mergePaidAfterSells } from "./upsell-evidence";
+import { readUpsellHistory, storedBasket } from "@/lib/live/upsell-history";
 
 const fields = `id name test cancelledAt transactions(first: 100) {
   id kind status test processedAt createdAt amountSet { shopMoney { amount currencyCode } }
@@ -89,12 +90,13 @@ export async function recoverAfterSellPage(db: any, conn: { id: string; user_id:
     verified++;
     const shopifyId = String(order.id).split("/").pop();
     for (let attempt = 0; attempt < 3; attempt++) {
-      const { data: stored, error } = await db.from("orders").select("id,raw,updated_at")
+      const { data: stored, error } = await db.from("orders").select("id,raw,updated_at,total_price,currency,processed_at,financial_status")
         .eq("user_id", conn.user_id).eq("shopify_connection_id", conn.id).eq("shopify_order_id", shopifyId).maybeSingle();
       if (error) throw error;
       if (!stored) { absent++; break; }
-      const globe = mergePaidAfterSells(stored.raw?.globe, events);
-      if (globe.events.length === (stored.raw?.globe?.events?.length ?? 0)) break;
+      const globe = mergePaidAfterSells(stored.raw?.globe, events, storedBasket(stored));
+      // Nothing new: neither a payment nor what a known payment was worth.
+      if (JSON.stringify(globe) === JSON.stringify(readUpsellHistory(stored.raw?.globe))) break;
       const saved = await db.from("orders").update({ raw: { ...stored.raw, globe } })
         .eq("user_id", conn.user_id).eq("shopify_connection_id", conn.id).eq("id", stored.id)
         .eq("updated_at", stored.updated_at).select("id");

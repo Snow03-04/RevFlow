@@ -10,7 +10,7 @@ import { recomputeDailyMetrics } from "@/lib/metrics";
 import { ymdInTz } from "@/lib/date";
 import { broadcastLive } from "@/lib/live/realtime";
 import { displayRate, globeOrderFromShopify } from "@/lib/live/globe";
-import { readUpsellHistory, recordPaidUpsell } from "@/lib/live/upsell-history";
+import { readUpsellHistory, recordPaidUpsell, upsellEvents, type UpsellEvent } from "@/lib/live/upsell-history";
 import { PAID_UPSELL_TOPICS } from "@/lib/shopify/webhooks";
 import { fetchAfterSellEvents } from "@/lib/shopify/upsell-history";
 import { mergePaidAfterSells, needsAfterSellRecovery } from "@/lib/shopify/upsell-evidence";
@@ -55,7 +55,7 @@ async function storedOrder(db: Admin, conn: Connection, id: string) {
   return data;
 }
 
-async function storeFromDelivery(db: Admin, conn: Connection, topic: string, order: any, before?: any, transaction?: any, recovered: [string, number][] = []) {
+async function storeFromDelivery(db: Admin, conn: Connection, topic: string, order: any, before?: any, transaction?: any, recovered: UpsellEvent[] = []) {
   if (order.financial_status === "partially_paid") return { events: [] as [string, number][] };
   let history = recordPaidUpsell(before, order, transaction);
   if (topic === "orders/updated" || topic === "orders/paid") {
@@ -92,7 +92,7 @@ async function storeAndRecalculate(db: Admin, conn: Connection, topic: string, p
 /** Tell the account's open live views. A Shopify test order lands on the globe
  * as a rehearsal: shown, never counted. An update re-sends the order so a
  * post-purchase upsell raises the amount already on screen. */
-async function announce(conn: Connection, topic: string, order: any, settings: Settings | null, upsells?: [string, number][]): Promise<void> {
+async function announce(conn: Connection, topic: string, order: any, settings: Settings | null, upsells?: UpsellEvent[]): Promise<void> {
   if (topic === "orders/cancelled" || (topic === "orders/updated" && order.cancelled_at)) {
     if (!order.test) await broadcastLive(conn.user_id, "cancel", { id: `${conn.id}:${order.id}` });
   } else if (topic === "orders/create" || ((topic === "orders/updated" || topic === "orders/paid") && !order.test && !order.cancelled_at)) {
@@ -154,13 +154,13 @@ export async function POST(request: NextRequest) {
 
   let failed = false;
   await Promise.all(verified.filter((conn) => conn.status === "active" || conn.status === "error").map(async (conn) => {
-    let order: any | null = null, upsells: [string, number][] | undefined;
+    let order: any | null = null, upsells: UpsellEvent[] | undefined;
     let settings: Settings | null = null;
     if (customApp(conn) || payment) {
       if (!payment && (!topic.startsWith("orders/") || !payload.id)) return;
       try {
         let incoming = payload, before;
-        let recovered: [string, number][] = [];
+        let recovered: UpsellEvent[] = [];
         if (payment) {
           before = await storedOrder(admin, conn, String(payload.order_id));
           // A Shopify retry costs no second Shopify call, write or broadcast.
@@ -184,7 +184,7 @@ export async function POST(request: NextRequest) {
         }
         const saved = await storeFromDelivery(admin, conn, payment ? "orders/paid" : topic, incoming, before, payment ? payload : undefined, recovered);
         if (!saved) return;
-        order = incoming; upsells = saved.events;
+        order = incoming; upsells = upsellEvents(saved); // with what each one added, when known
       } catch {
         console.warn("Shopify webhook: order was not stored"); failed = true; return;
       }

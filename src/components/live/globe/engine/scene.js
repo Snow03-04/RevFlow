@@ -225,26 +225,36 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
   const mk = {
     n: 0, ids: [],
     pos: new Float32Array(CAP * 3), col: new Float32Array(CAP * 3), meta: new Float32Array(CAP * 4), // meta: size, birth, phase, strength
+    up: new Float32Array(CAP), // 1 = the buyer also paid for a post-purchase offer
     lpos: new Float32Array(CAP * 6), lcol: new Float32Array(CAP * 6), lmeta: new Float32Array(CAP * 8), // per vertex: t, height, birth, strength
   };
   const mkGeo = new THREE.BufferGeometry();
-  const mkAttrs = { position: new THREE.BufferAttribute(mk.pos, 3), aCol: new THREE.BufferAttribute(mk.col, 3), aMeta: new THREE.BufferAttribute(mk.meta, 4) };
+  const mkAttrs = { position: new THREE.BufferAttribute(mk.pos, 3), aCol: new THREE.BufferAttribute(mk.col, 3), aMeta: new THREE.BufferAttribute(mk.meta, 4), aUp: new THREE.BufferAttribute(mk.up, 1) };
   for (const [k, a] of Object.entries(mkAttrs)) { a.setUsage(THREE.DynamicDrawUsage); mkGeo.setAttribute(k, a); }
   mkGeo.setDrawRange(0, 0);
   const markers = new THREE.Points(mkGeo, new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec3 aCol; attribute vec4 aMeta; uniform float uTime, uScale; varying vec3 vCol; varying float vF; varying float vK;
+    vertexShader: `attribute vec3 aCol; attribute vec4 aMeta; attribute float aUp; uniform float uTime, uScale; varying vec3 vCol; varying float vF; varying float vK; varying float vUp; varying float vPh;
       void main() { float age = uTime - aMeta.y;
         float pop = 1.0 + 2.4 * exp(-max(age, 0.0) * 2.0);
         float pulse = 1.0 + 0.13 * sin(uTime * 1.9 + aMeta.z);
         vec4 mv = modelViewMatrix * vec4(position * 1.005, 1.0);
-        vF = dot(normalize(normalMatrix * position), normalize(-mv.xyz)); vCol = aCol; vK = aMeta.w;
-        gl_PointSize = aMeta.x * pop * pulse * uScale / -mv.z; gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `varying vec3 vCol; varying float vF; varying float vK;
-      void main() { float d = length(gl_PointCoord - 0.5) * 2.0;
+        vF = dot(normalize(normalMatrix * position), normalize(-mv.xyz)); vCol = aCol; vK = aMeta.w; vUp = aUp; vPh = aMeta.z;
+        // a paid AfterSell: the sprite grows by half to make room for the orbit; the point itself stays the size it was
+        gl_PointSize = aMeta.x * pop * pulse * (1.0 + 0.3 * aUp) * uScale / -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uTime; varying vec3 vCol; varying float vF; varying float vK; varying float vUp; varying float vPh;
+      void main() { vec2 pc = gl_PointCoord - 0.5; float d = length(pc) * 2.0 * (1.0 + 0.3 * vUp);
         float core = smoothstep(0.3, 0.05, d); float halo = exp(-d * d * 4.5) * 0.6;
-        float a = (core + halo) * smoothstep(0.0, 0.3, vF) * vK * smoothstep(1.0, 0.8, d);
-        gl_FragColor = vec4(mix(vCol, vec3(1.0), core * 0.7), a); }`,
+        float a = (core + halo) * smoothstep(1.0, 0.8, d);
+        vec3 col = mix(vCol, vec3(1.0), core * 0.7);
+        if (vUp > 0.5) {
+          float ring = smoothstep(0.12, 0.0, abs(d - 1.04));
+          float sat = pow(max(0.0, cos(atan(pc.y, pc.x) + uTime * 1.5 + vPh)), 18.0);   // the one more thing, going round
+          float r = ring * (0.42 + 1.9 * sat) + exp(-pow((d - 1.04) / 0.26, 2.0)) * sat * 0.5;
+          col = (col * a + vec3(0.49, 0.94, 0.75) * r) / max(a + r, 0.0001);
+          a += r;
+        }
+        gl_FragColor = vec4(col, a * smoothstep(0.0, 0.3, vF) * vK); }`,
   }));
   markers.frustumCulled = false;
   globe.add(markers);
@@ -275,6 +285,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
     mk.pos.set([tmp.x, tmp.y, tmp.z], i * 3);
     mk.col.set([c.x, c.y, c.z], i * 3);
     mk.meta.set([size, born, (i * 2.399) % 6.283, k], i * 4);
+    mk.up[i] = m.up ? 1 : 0;
     mk.lpos.set([tmp.x, tmp.y, tmp.z, tmp.x, tmp.y, tmp.z], i * 6);
     mk.lcol.set([c.x, c.y, c.z, c.x, c.y, c.z], i * 6);
     mk.lmeta.set([0, h, born, k, 1, h, born, k], i * 8);
@@ -478,6 +489,37 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
     c.resolve();
   }
 
+  /**
+   * A paid AfterSell on an order that is already on the globe: its point is born again wearing the orbit, two soft mint
+   * rings leave it and a small label says what was added. It is not a second sale: no comet, no shockwave through the
+   * dots, no sound, and the camera stays where it is.
+   */
+  const MINT = new THREE.Color(0.49, 0.94, 0.75);
+  const pulses = [];
+  function dropPulse(p) { for (const r of p.rings) { globe.remove(r.mesh); r.mesh.material.dispose(); } }
+  function upsell(m, { label } = {}) {
+    const now = U.uTime.value, dir = ll2v(m.lat, m.lng, 1).clone();
+    if (mk.ids.includes(m.id)) addMarker(m);
+    while (pulses.length >= 8) dropPulse(pulses.shift()); // several payments landing together stay bounded
+    const pulse = { dir, t0: now, rings: [] };
+    for (let i = 0; i < 2; i++) {
+      const mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: MINT, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+      mesh.quaternion.setFromUnitVectors(Z, dir); mesh.visible = false;
+      globe.add(mesh);
+      pulse.rings.push({ mesh, delay: i * 0.3, max: 0.075 + i * 0.05 });
+    }
+    pulses.push(pulse);
+    if (label) {
+      const el = document.createElement("div");
+      el.className = "pop up";
+      if (label.amount) { const b = document.createElement("b"); b.textContent = label.amount; el.append(b); }
+      const tag = document.createElement("span"); tag.textContent = label.name || "AfterSell"; el.append(tag);
+      fx.append(el);
+      for (const l of labels) if (l.dir.angleTo(dir) < 0.2) l.life = Math.min(l.life, now - l.t0 + 0.35);
+      labels.push({ el, dir, t0: now, life: 3.6, low: true });
+    }
+  }
+
   /** A milestone: the whole globe lights up and throws a ring of ripples. */
   function celebrate(color = "#9fd3f5") {
     flash = 1;
@@ -581,6 +623,21 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
       }
     }
 
+    // a paid AfterSell: its two rings
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const p = pulses[i], age = t - p.t0;
+      for (const r of p.rings) {
+        const a = (age - r.delay) / 1.5;
+        if (a <= 0 || a >= 1) { r.mesh.visible = false; continue; }
+        r.mesh.visible = true;
+        const th = (1 - Math.pow(1 - a, 2.4)) * r.max;
+        r.mesh.position.copy(p.dir).multiplyScalar(Math.cos(th) * 1.004);
+        r.mesh.scale.setScalar(Math.sin(th) * 1.004 + 0.0001);
+        r.mesh.material.opacity = Math.pow(1 - a, 1.5) * 0.8;
+      }
+      if (age > 2) { dropPulse(p); pulses.splice(i, 1); }
+    }
+
     // "+€128" labels pinned to where it landed
     for (let i = labels.length - 1; i >= 0; i--) {
       const l = labels[i], age = t - l.t0;
@@ -589,7 +646,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
       const facing = A.copy(P).normalize().dot(B.copy(camera.position).sub(P).normalize());
       P.project(camera);
       const x = (P.x * 0.5 + 0.5) * vw, y = (-P.y * 0.5 + 0.5) * vh;
-      const rise = 26 + (1 - Math.exp(-age * 1.6)) * 46;
+      const rise = l.low ? 14 + (1 - Math.exp(-age * 1.6)) * 16 : 26 + (1 - Math.exp(-age * 1.6)) * 46;
       const inK = Math.min(1, age / 0.28), outK = Math.min(1, (l.life - age) / 0.7);
       const sc = 0.6 + 0.4 * (1 - Math.pow(1 - inK, 3)) + 0.18 * Math.sin(Math.min(1, age / 0.5) * Math.PI);
       l.el.style.transform = `translate(${x.toFixed(1)}px, ${(y - rise).toFixed(1)}px) translate(-50%, -100%) scale(${sc.toFixed(3)})`;
@@ -617,7 +674,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
   requestAnimationFrame(frame);
 
   return {
-    strike, setMarkers, addMarker, removeMarker, setHeat, celebrate,
+    strike, upsell, setMarkers, addMarker, removeMarker, setHeat, celebrate,
     setHome(lat, lng) { view.homeLat = lat; view.homeLng = lng; },
     /** Sequence looks, each 0..1: the globe in polished gold, or burning. 0 restores the everyday globe. */
     look({ gold = 0, fire = 0 } = {}) { LOOK.uGold.value = Math.max(0, Math.min(1, gold)); LOOK.uFire.value = Math.max(0, Math.min(1, fire)); },
@@ -629,7 +686,7 @@ export function createGlobe({ canvas, slot, fx, grid, gridW, gridH, codes }) {
     advance(sec) { for (let left = sec; left > 1e-6; left -= 1 / 60) step(Math.min(1 / 60, left)); },
     get time() { return U.uTime.value; },
     get frames() { return clock.frames; },
-    get busy() { return comets.length + impacts.length; },
+    get busy() { return comets.length + impacts.length + pulses.length; },
     /** Stop drawing and free the GPU context (the view was closed). */
     destroy() {
       clock.alive = false;

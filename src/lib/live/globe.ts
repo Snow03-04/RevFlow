@@ -8,7 +8,7 @@ import { liveSummary } from "@/lib/shopify/sync";
 import { storeLabel } from "@/lib/utils";
 import { readSalesReport } from "@/lib/shopify/sales-report";
 import { globeSales } from "@/lib/live/sales";
-import { readUpsellHistory } from "@/lib/live/upsell-history";
+import { readUpsellHistory, upsellEvents } from "@/lib/live/upsell-history";
 import type { GlobeUpsell } from "@/lib/live/replay-events";
 import type { GlobeOrder, GlobeState, GlobeStore } from "@/types/globe";
 import { readStoreGroups } from "@/lib/reporting-stores";
@@ -133,7 +133,7 @@ export async function readGlobeState(db: DB, userId: string, day?: string | null
     const order: GlobeOrder = { id: `${store}:${row.shopify_order_id}`, store, num: row.order_number ?? "", ts, total, cur: currency ?? "", amount,
         city: row.live?.city ?? "", cc, lat: row.live?.lat ?? null, lng: row.live?.lng ?? null, title: row.live?.item ?? "", more: Math.max(0, (row.live?.lines ?? 1) - 1),
         paid: row.financial_status === "paid", revision: Date.parse(row.revision ?? "") || 0, units: row.live?.units,
-        upsells: readUpsellHistory(row.upsellHistory).events };
+        upsells: upsellEvents(readUpsellHistory(row.upsellHistory)) };
     for (const [id, paidAt] of order.upsells!) if (paidAt >= start && paidAt < end) {
       upsells.push({ id: `${order.id}:${id}`, ts: paidAt, order });
     }

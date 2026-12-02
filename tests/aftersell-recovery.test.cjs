@@ -15,13 +15,15 @@ const fixture = () => ({ id: 'gid://shopify/Order/1325', test: false, cancelledA
 
 test('historical paid app edit restores the actual transaction time and badge after (not before) payment', () => {
   const events = paidAfterSellEvents(fixture());
-  assert.deepEqual(events, [['2', Date.parse(at)]]);
+  assert.deepEqual(events, [['2', Date.parse(at), 239.25]], 'with what the charge was worth');
   const order = { id: 'store:1325', upsells: events };
   assert.equal(hasPaidUpsell(order, [], Date.parse(at) - 1), false);
   assert.equal(hasPaidUpsell(order, [], Date.parse(at)), true);
   assert.equal(hasPaidUpsell(order, []), true);
   const history = mergePaidAfterSells({ paid: { total: 1073.55, at: Date.parse(at), cur: 'RON', lines: 5 }, events }, events);
   assert.equal(history.events.length, 1);
+  assert.deepEqual(history.events, [['2', Date.parse(at)]], 'stored events stay [id, time]: the database drops any other shape');
+  assert.deepEqual(history.paid.ups, { 2: 239.25 }, 'the amount of an already known payment is filled in');
   assert.equal(history.paid.total, 1073.55);
   assert.equal(history.last, '2026-11-28T19:45:20.000Z');
 });
@@ -92,4 +94,51 @@ test('repair retries concurrent writes, preserves unrelated JSON and scopes ever
   assert.equal(result.marked, 1); assert.equal(reads, 2); assert.equal(writes, 2);
   assert.equal(saved.raw.live.units, 2); assert.equal(saved.raw.payment_proof, 'preserve');
   assert.deepEqual(saved.raw.globe.events, [['2', Date.parse(at)]]);
+});
+
+test('what an AfterSell added is kept with the paid basket, never invented, and repairs an order that had no amount', async t => {
+  const { upsellEvents, storedBasket } = require('../src/lib/live/upsell-history.ts');
+  const events = paidAfterSellEvents(fixture()), paidAt = Date.parse(at);
+  // An order the live path never saw: the stored row stands in for the basket.
+  const row = { financial_status: 'paid', processed_at: '2026-11-28T19:44:00Z', total_price: 1073.55, currency: 'RON', raw: { live: { units: 5, lines: 5 } } };
+  const repaired = mergePaidAfterSells(undefined, events, storedBasket(row));
+  assert.deepEqual(repaired.events, [['2', paidAt]]);
+  assert.deepEqual(repaired.paid, { at: Date.parse(row.processed_at), total: 1073.55, cur: 'RON', units: 5, lines: 5, ups: { 2: 239.25 } });
+  assert.deepEqual(upsellEvents(repaired), [['2', paidAt, 239.25]]);
+  // Without any basket there is nowhere to keep it: the payment is still recorded, the amount is left out.
+  const bare = mergePaidAfterSells(undefined, events);
+  assert.deepEqual(bare.events, [['2', paidAt]]); assert.equal(bare.paid, undefined);
+  assert.deepEqual(upsellEvents(bare), [['2', paidAt]]);
+  assert.equal(storedBasket({ ...row, financial_status: 'pending' }), undefined);
+  // Evidence without an amount (an older caller) changes nothing that is known.
+  assert.deepEqual(mergePaidAfterSells(repaired, [['2', paidAt]]), repaired);
+  assert.deepEqual(upsellEvents(null), []);
+
+  // The repair writes again for an order whose payment was known but not its amount, and only then.
+  const Module = require('node:module'), original = Module._load;
+  Module._load = function(request, ...args) {
+    if (request === '@/lib/env') return { serverEnv: { shopify: { apiVersion: '2026-07' } } };
+    return original.call(this, request, ...args);
+  };
+  const { recoverAfterSellPage } = require('../src/lib/shopify/upsell-history.ts');
+  Module._load = original;
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: { orders: { nodes: [fixture()], pageInfo: { hasNextPage: false } } } }) });
+  t.after(() => global.fetch = originalFetch);
+  let stored = { id: 'row', updated_at: '1', ...row, raw: { ...row.raw, globe: { events: [['2', paidAt]], paid: { at: paidAt, total: 1073.55, cur: 'RON', units: 5, lines: 5 } } } };
+  const writes = [];
+  const db = { from() {
+    let pending;
+    const query = { eq: () => query, maybeSingle: async () => ({ data: structuredClone(stored) }),
+      update(data) { pending = data; return query; },
+      select() { if (!pending) return query; writes.push(pending); stored = { ...stored, ...pending }; pending = undefined; return Promise.resolve({ data: [{ id: 'row' }] }); } };
+    return query;
+  } };
+  const conn = { id: 'store', user_id: 'owner', shop_domain: 'store.myshopify.com' };
+  assert.equal((await recoverAfterSellPage(db, conn, 'token', null)).marked, 1);
+  assert.deepEqual(writes[0].raw.globe.paid.ups, { 2: 239.25 });
+  assert.deepEqual(writes[0].raw.globe.events, [['2', paidAt]]);
+  assert.equal(writes[0].raw.live.units, 5, 'the rest of the stored order is untouched');
+  assert.equal((await recoverAfterSellPage(db, conn, 'token', null)).marked, 0, 'nothing new: no second write');
+  assert.equal(writes.length, 1);
 });

@@ -1,6 +1,7 @@
 // Simulated account for the celebrations preview: three made-up stores, a day of orders that adds up
 // to whatever total a scenario needs, and the messages the real globe receives from Realtime.
 const ZONE = "Europe/Lisbon";
+const params = new URLSearchParams(globalThis.location?.search ?? "");
 const CITIES = [["Lisboa", "PT", 38.72, -9.14], ["Porto", "PT", 41.15, -8.61], ["Praha", "CZ", 50.08, 14.43], ["Brno", "CZ", 49.19, 16.61], ["Warszawa", "PL", 52.23, 21.01],
   ["Kraków", "PL", 50.06, 19.94], ["Helsinki", "FI", 60.17, 24.94], ["Paris", "FR", 48.86, 2.35], ["Lyon", "FR", 45.76, 4.84], ["Budapest", "HU", 47.5, 19.04],
   ["Wien", "AT", 48.21, 16.37], ["Berlin", "DE", 52.52, 13.4], ["München", "DE", 48.14, 11.58], ["Milano", "IT", 45.46, 9.19], ["Roma", "IT", 41.9, 12.5],
@@ -48,6 +49,20 @@ function dayOrders(seed, total, from, to) {
   return amounts.map((amount, i) => order(r, Math.round(from + span * ((i + r() * 0.8) / amounts.length)), amount)).sort((a, b) => a.ts - b.ts);
 }
 
+/** Some of a day's orders also took a post-purchase offer a few minutes later. Their total already includes it,
+ * so a day still adds up to exactly what its scenario asked for. */
+function withUpsells(list, seed, until = Infinity) {
+  const r = rng(seed), events = [];
+  for (const o of list) {
+    if (r() > 0.22) continue;
+    const extra = Math.min(round2(9 + r() * 26), round2(o.amount * 0.4)), at = o.ts + Math.round((1 + r() * 5) * 60_000), tx = `tx${o.num.slice(1)}`;
+    if (at > until) continue;
+    o.units += 1; o.more += 1; o.revision = at; o.upsells = [[tx, at, extra]];
+    events.push({ id: `${o.id}:${tx}`, ts: at, order: { ...o } });
+  }
+  return events;
+}
+
 export function createSim() {
   const listeners = new Set();
   let run = 0, orders = [], upsells = [], reportLag = 0;
@@ -59,7 +74,7 @@ export function createSim() {
     run++;
     const start = dayStart(today());
     orders = total > 0 ? dayOrders(1000 + run * 7 + Math.round(total), total, start + 20 * 60_000, Math.max(start + 40 * 60_000, Date.now() - 90_000)) : [];
-    upsells = [];
+    upsells = params.has("noupsell") ? [] : withUpsells(orders, 500 + run, Date.now() - 60_000);
   }
   function prevPace(seed, total) {
     const r = rng(seed), list = [];
@@ -91,8 +106,7 @@ export function createSim() {
   function pastDay(ymd, total) {
     const start = dayStart(ymd), end = dayStart(shift(ymd, 1));
     const list = dayOrders(Number(ymd.replace(/-/g, "")) % 100000 + Math.round(total), total, start + 7 * 3600_000, end - 40 * 60_000);
-    const extra = list.length > 6 ? [{ id: `${list[5].id}:tx1`, ts: list[5].ts + 4 * 60_000, order: { ...list[5], upsells: [["tx1", list[5].ts + 4 * 60_000]] } }] : [];
-    if (extra.length) list[5].upsells = extra[0].order.upsells;
+    const extra = withUpsells(list, 300 + Number(ymd.slice(8)), end - 60_000);
     return { now: Date.now(), day: ymd, start, end, timeZone: ZONE, currency: "EUR", stores: STORES, orders: list, upsells: extra,
       prev: prevPace(55 + Number(ymd.slice(8)), 3900), week: week(ymd), ads: { at: Date.now(), updated: 0, today: Object.fromEntries(STORES.map((s) => [s.key, { amount: round2(total / 11), google: 0, meta: 0 }])) },
       sales: sales(ymd, list, end) };
@@ -115,7 +129,7 @@ export function createSim() {
       const o = orders[orders.length - 1];
       if (!o) return null;
       const at = Date.now(), tx = `tx${at}`;
-      o.total = o.amount = round2(o.amount + extra); o.units = (o.units || 1) + 1; o.more += 1; o.revision = at; o.upsells = [...(o.upsells || []), [tx, at]];
+      o.total = o.amount = round2(o.amount + extra); o.units = (o.units || 1) + 1; o.more += 1; o.revision = at; o.upsells = [...(o.upsells || []), [tx, at, extra]];
       upsells.push({ id: `${o.id}:${tx}`, ts: at, order: { ...o } });
       emit({ t: "update", o: { ...o } });
       return o;

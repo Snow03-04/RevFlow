@@ -2,7 +2,7 @@
 // rest of the app and the app's Tailwind classes do not reach in.
 export const STYLES = /* css */ `.gw {
   --ink: #eef3f8; --dim: #8b95a4; --faint: #586170; --line: rgba(255, 255, 255, 0.08);
-  --card: rgba(12, 15, 21, 0.62); --blue: #a9d9f9; --gold: #ffd27a; --up: #7fe3ab; --down: #ff9c93;
+  --card: rgba(12, 15, 21, 0.62); --blue: #a9d9f9; --gold: #ffd27a; --up: #7fe3ab; --down: #ff9c93; --mint: #7df0c0;
   --left: clamp(330px, 27vw, 540px); --right: clamp(310px, 23.5vw, 440px);
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -68,7 +68,7 @@ header > * { pointer-events: auto; }
 .gw.nofig :is(.kpis b, .chip b, .chip em, .amt, .fig, .pop b, .where) { filter: blur(0.42em); }
 .gw.nofig .flag { filter: blur(5px); }
 .gw.nofig .odo { filter: blur(0.19em); pointer-events: auto; }
-.gw.nofig :is(.odo:hover, .kpis .card:hover b, .chip:hover b, .chip:hover em, .row:hover .amt, .row:hover .fig, .row:hover .flag, .row:hover .where, .day:hover .fig, .week:hover .fig, .pace:hover .fig, #flags:hover .fig, #flags:hover .flag) { filter: none; }
+.gw.nofig :is(.odo:hover, .kpis .card:hover b, .kpis .card:hover .fig, .chip:hover b, .chip:hover em, .row:hover .amt, .row:hover .fig, .row:hover .flag, .row:hover .where, .day:hover .fig, .week:hover .fig, .pace:hover .fig, #flags:hover .fig, #flags:hover .flag) { filter: none; }
 
 /* Settings privacy for the globe (its own option): hide the real glyphs and charts, then blur a neutral mask.
    Neither hover, focus, touch nor the globe's eye can reveal the figures.
@@ -166,11 +166,41 @@ header > * { pointer-events: auto; }
   -webkit-mask-image: linear-gradient(#000 calc(100% - 70px), transparent); mask-image: linear-gradient(#000 calc(100% - 70px), transparent); }
 #orders::-webkit-scrollbar { display: none; }
 .row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 11px; align-items: center; padding: 8px 8px; border-radius: 12px; position: relative; }
-.badge { grid-row: 1 / 3; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--c);
+.badge { position: relative; grid-row: 1 / 3; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--c);
   background: color-mix(in srgb, var(--c) 18%, #0b0e13); border: 1px solid color-mix(in srgb, var(--c) 42%, transparent); }
 .shopify-icon { display: block; width: 20px; height: 22px; object-fit: contain; }
-.order-upsell { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; color: #b4dec8; background: rgba(12, 30, 30, .92); border: 1px solid rgba(163, 216, 190, .42); }
-.order-upsell svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+/* AfterSell: the buyer also paid for a post-purchase offer. A mint medal on the bag, what it added under the total. */
+.up-medal { position: absolute; top: -6px; right: -7px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 99px; display: grid; place-items: center;
+  font-size: 10.5px; font-weight: 800; line-height: 1; color: #05301f; background: radial-gradient(circle at 32% 26%, #f1fff8, #7df0c0 52%, #25b784);
+  box-shadow: 0 0 0 2px #0b0e13, 0 0 12px rgba(125, 240, 192, 0.6); }
+.up-medal svg { display: block; width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+.row.upsold .badge { border-color: color-mix(in srgb, var(--mint) 62%, transparent); box-shadow: 0 0 16px rgba(125, 240, 192, 0.16); }
+.row.upsold::before { content: ""; position: absolute; inset: 3px auto 3px 0; width: 44%; border-radius: 12px; pointer-events: none;
+  background: linear-gradient(90deg, rgba(125, 240, 192, 0.085), transparent); }
+.row.upsold > * { position: relative; }
+.row.upsold .amt { grid-row: 1; align-self: end; justify-self: end; line-height: 1.12; }
+.up-amt { grid-column: 3; grid-row: 2; justify-self: end; align-self: start; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 650;
+  line-height: 1.2; color: var(--mint); white-space: nowrap; }
+.up-amt svg { width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.up-amt .up-name { font-size: 10.5px; font-weight: 600; letter-spacing: 0.03em; }
+/* the moment the payment is confirmed: a mint light crosses the row, the medal lands, the extra rises into place */
+.row.up-in { animation: upRow 3.2s ease-out both; }
+/* (the light moves by transform alone: moving a background across the masked list stalls the page for a moment) */
+.row.up-in::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 12px; pointer-events: none;
+  background: linear-gradient(105deg, transparent 6%, rgba(200, 255, 232, 0.5) 50%, transparent 94%); animation: upSweep 1.15s cubic-bezier(0.3, 0.6, 0.2, 1) both; }
+.row.up-in .up-medal { animation: upMedal 0.75s cubic-bezier(0.2, 1.7, 0.4, 1) both; }
+.row.up-in .up-amt { animation: upAmt 0.6s 0.18s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
+@keyframes upRow { 0%, 14% { background: rgba(125, 240, 192, 0.17); box-shadow: inset 0 0 0 1px rgba(125, 240, 192, 0.55), 0 0 26px rgba(125, 240, 192, 0.14); } 100% { background: transparent; box-shadow: inset 0 0 0 1px transparent; } }
+@keyframes upSweep { 0% { transform: translateX(0); opacity: 0; } 16% { opacity: 1; } 78% { opacity: 1; } 100% { transform: translateX(150%); opacity: 0; } }
+@keyframes upMedal { from { transform: scale(0) rotate(-120deg); } }
+@keyframes upAmt { from { opacity: 0; transform: translateY(8px); } }
+/* the rehearsal of that arrival when the page opens (see warmUpsellArrival): drawn, but not to be seen */
+.row.up-warm { position: absolute; left: 8px; right: 8px; top: 44px; min-height: 50px; opacity: 0.02; pointer-events: none; }
+/* the day's line, under the number of orders */
+#k-upsell { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--mint); white-space: nowrap; overflow: hidden; }
+#k-upsell svg { width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+#k-upsell .fig { font-size: inherit; font-weight: 650; color: #e2fcf0; }
+#k-upsell em { font-style: normal; color: var(--faint); }
 .l1 { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 14px; }
 .l1 .num { font-weight: 650; flex: none; }
 .l1 .where { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -192,6 +222,9 @@ header > * { pointer-events: auto; }
 .pop span { display: inline-block; margin-top: 5px; font-size: 12.5px; color: #dbe4ee; padding: 3px 10px; border-radius: 99px; background: rgba(8, 10, 14, 0.72);
   border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); }
 .pop.test span::before { content: "ENSAIO · "; color: var(--gold); letter-spacing: 0.06em; }
+/* a paid AfterSell on that order: smaller than a sale, and mint */
+.pop.up b { font-size: clamp(17px, 1.55vw, 30px); color: #f1fff8; text-shadow: 0 0 20px var(--mint), 0 0 5px var(--mint), 0 2px 10px #000; }
+.pop.up span { margin-top: 4px; font-size: 11px; letter-spacing: 0.07em; color: #cbf8e5; border-color: rgba(125, 240, 192, 0.55); }
 
 /* ------------------------------------------------ marco */
 #banner { position: fixed; z-index: 5; left: 50%; top: 84px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px;
@@ -234,7 +267,8 @@ header > * { pointer-events: auto; }
   #banner { top: 64px; width: max-content; max-width: 92vw; }
   .brand { font-size: 13px; letter-spacing: 0.2em; }
 }
-@media (prefers-reduced-motion: reduce) { .row.fresh { animation: rowGlow 8s ease-out both; } .pill.on i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .row.fresh { animation: rowGlow 8s ease-out both; } .pill.on i { animation: none; }
+  .row.up-in::after, .row.up-in .up-medal, .row.up-in .up-amt { animation: none; } .row.up-in::after { content: none; } }
 @media (max-width: 520px) {
   #btn-full { display: none; }
   .top { gap: 6px; }
