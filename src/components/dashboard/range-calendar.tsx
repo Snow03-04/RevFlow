@@ -64,6 +64,7 @@ function MonthView({
   to,
   maxDate,
   onPick,
+  compact = false,
 }: {
   year: number;
   month: number;
@@ -71,11 +72,12 @@ function MonthView({
   to: Date | null;
   maxDate: Date;
   onPick: (d: Date) => void;
+  compact?: boolean;
 }) {
   const cells = monthGrid(year, month);
   return (
-    <div className="w-[252px]">
-      <p className="mb-3 text-center text-sm font-medium">
+    <div className={compact ? "w-full min-w-0" : "w-[252px]"}>
+      <p aria-live="polite" className={cn("text-center text-sm font-medium", compact ? "mb-2 flex h-11 items-center justify-center" : "mb-3")}>
         {MONTHS_PT[month]} {year}
       </p>
       <div className="grid grid-cols-7 gap-y-1 text-center text-[11px] text-muted-foreground">
@@ -95,10 +97,14 @@ function MonthView({
           return (
             <button
               key={i}
+              type="button"
+              aria-label={d.toLocaleDateString("pt-PT", { day: "numeric", month: "long", year: "numeric" })}
+              aria-pressed={Boolean(endpoint || inRange)}
               disabled={disabled}
               onClick={() => onPick(d)}
               className={cn(
-                "mx-auto flex h-9 w-9 items-center justify-center rounded-md text-sm transition-colors",
+                "mx-auto flex items-center justify-center rounded-md text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                compact ? "h-11 w-full max-w-11" : "h-9 w-9",
                 disabled && "cursor-not-allowed text-muted-foreground/30",
                 !disabled && !endpoint && !inRange && "hover:bg-accent",
                 inRange && "bg-primary/15 text-primary",
@@ -119,11 +125,13 @@ export function RangeCalendar({
   initialTo,
   onApply,
   onCancel,
+  compact = false,
 }: {
   initialFrom?: string;
   initialTo?: string;
   onApply: (from: string, to: string) => void;
   onCancel: () => void;
+  compact?: boolean;
 }) {
   const today = atMidnight(new Date());
   const [from, setFrom] = useState<Date | null>(parseYmd(initialFrom));
@@ -168,43 +176,50 @@ export function RangeCalendar({
   const label = (d: Date | null) =>
     d
       ? d.toLocaleDateString("pt-PT", {
-          day: "numeric",
-          month: "long",
+          day: compact ? "2-digit" : "numeric",
+          month: compact ? "2-digit" : "long",
           year: "numeric",
         })
       : "—";
 
   return (
-    <div className="rounded-xl border border-border bg-popover p-4 shadow-xl">
-      <div className="mb-4 flex items-center justify-between gap-3 text-sm">
-        <span className="rounded-md border border-input px-3 py-1.5">{label(from)}</span>
+    <div className={cn("flex min-h-0 flex-col bg-popover p-4", !compact && "rounded-xl border border-border shadow-xl")}>
+      <div aria-live="polite" className={cn("mb-4 shrink-0 items-center text-sm", compact ? "grid grid-cols-[1fr_auto_1fr] gap-2 text-center" : "flex justify-between gap-3")}>
+        <span aria-label="Data inicial" className="min-w-0 rounded-md border border-input px-3 py-1.5">{label(from)}</span>
         <span className="text-muted-foreground">→</span>
-        <span className="rounded-md border border-input px-3 py-1.5">{label(to ?? from)}</span>
+        <span aria-label="Data final" className="min-w-0 rounded-md border border-input px-3 py-1.5">{label(to ?? from)}</span>
       </div>
 
-      <div className="relative flex gap-6">
-        <button
-          onClick={() => shift(-1)}
-          className="absolute left-0 top-0 rounded-md p-1 text-muted-foreground hover:bg-accent"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </button>
-        <button
-          onClick={() => shift(1)}
-          className="absolute right-0 top-0 rounded-md p-1 text-muted-foreground hover:bg-accent"
-        >
-          <ChevronRight className="h-4 w-4" />
-        </button>
-        <MonthView year={left.year} month={left.month} from={from} to={to} maxDate={today} onPick={pick} />
-        <div className="w-px bg-border" />
-        <MonthView year={rightYear} month={rightMonth} from={from} to={to} maxDate={today} onPick={pick} />
+      <div className={cn("min-h-0", compact && "overflow-y-auto overscroll-contain scrollbar-thin")}>
+        <div className="relative flex gap-6">
+          <button
+            type="button"
+            aria-label="Mês anterior"
+            onClick={() => shift(-1)}
+            className={cn("absolute left-0 top-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset", compact ? "h-11 w-11" : "p-1")}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Mês seguinte"
+            disabled={new Date(rightYear, rightMonth, 1) >= new Date(today.getFullYear(), today.getMonth(), 1)}
+            onClick={() => shift(1)}
+            className={cn("absolute right-0 top-0 flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset", compact ? "h-11 w-11" : "p-1")}
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          {!compact && <MonthView year={left.year} month={left.month} from={from} to={to} maxDate={today} onPick={pick} />}
+          {!compact && <div className="w-px bg-border" />}
+          <MonthView year={rightYear} month={rightMonth} from={from} to={to} maxDate={today} onPick={pick} compact={compact} />
+        </div>
       </div>
 
-      <div className="mt-4 flex justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={onCancel}>
+      <div className={cn("mt-4 shrink-0 gap-2", compact ? "grid grid-cols-2" : "flex justify-end")}>
+        <Button type="button" variant="outline" size="sm" className={compact ? "h-11" : undefined} onClick={onCancel}>
           Cancelar
         </Button>
-        <Button size="sm" onClick={apply} disabled={!from}>
+        <Button type="button" size="sm" className={compact ? "h-11" : undefined} onClick={apply} disabled={!from}>
           Aplicar
         </Button>
       </div>
