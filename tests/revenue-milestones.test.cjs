@@ -41,7 +41,7 @@ test("reloads, route switches and two active views share a device high-water mar
   assert.equal(second.observe(scope(), 1100).length, 0);
   const reopened = createRevenueMilestoneTracker(storage);
   assert.deepEqual(reopened.observe(scope(), 2500), []);
-  assert.deepEqual(first.observe(scope(), 2500), []);
+  assert.deepEqual(first.observe(scope(), 2500).map(m => m.amount), [2000], "a newly opened page does not consume another view's crossing");
   assert.deepEqual(reopened.observe(scope(), 3000).map(m => m.amount), [3000]);
 });
 
@@ -64,7 +64,7 @@ test("blocked/corrupt storage is harmless; large catch-ups and stored history st
   assert.equal(huge.length, 1); assert.equal(huge[0].amount, 123455000);
   const storage = memory(); storage.setItem(REVENUE_MILESTONE_KEY, "null");
   const bounded = createRevenueMilestoneTracker(storage);
-  for (let i = 0; i < 200; i++) bounded.observe(`view-${i}`, i * 1000);
+  for (let i = 0; i < 200; i++) { bounded.observe(`view-${i}`, i * 1000); bounded.observe(`view-${i}`, (i + 1) * 1000); }
   assert.equal(Object.keys(JSON.parse(storage.getItem(REVENUE_MILESTONE_KEY))).length, 80);
 });
 
@@ -76,4 +76,17 @@ test("replay can repeat milestones without consuming the live session's high-wat
     assert.deepEqual(replay.observe(scope(), 2100).map(m => m.amount), [1000, 2000]);
   }
   assert.deepEqual(live.observe(scope(), 1100).map(m => m.amount), [1000]);
+});
+
+test("a background or newly opened view cannot consume the visible globe's next milestone", () => {
+  const storage = memory(), globe = createRevenueMilestoneTracker(storage), background = createRevenueMilestoneTracker(storage);
+  globe.observe(scope(), 5975); background.observe(scope(), 5975, false);
+  assert.deepEqual(background.observe(scope(), 6005, false), []);
+  assert.deepEqual(globe.observe(scope(), 6005).map(m => m.amount), [6000]);
+  const opened = createRevenueMilestoneTracker(storage);
+  assert.deepEqual(opened.observe(scope(), 7005), [], "opening on a past total is silent");
+  assert.deepEqual(globe.observe(scope(), 7005).map(m => m.amount), [7000], "opening another view does not steal the crossing");
+  assert.deepEqual(background.observe(scope(), 7005, false), []);
+  assert.deepEqual(background.observe(scope(), 7005), [], "returning to a hidden view does not replay its old crossings");
+  assert.deepEqual(globe.observe(scope(), 8005).map(m => m.amount), [8000]);
 });

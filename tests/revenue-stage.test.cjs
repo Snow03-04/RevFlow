@@ -60,13 +60,15 @@ test("reduced motion uses a finite announcement with no drawing loop; hidden pag
   stage.destroy();
 });
 
-test("burst reconciliation stays bounded and past-day captions do not claim today's revenue", t => {
+test("a replay batch keeps every thousand and past-day captions do not claim today's revenue", t => {
   const f = setup(t, false), starts = [];
   const stage = createRevenueStage(f.doc.body, { privateNumbers: () => false, onStart: event => starts.push(event.amount) });
   stage.show(Array.from({ length: 10 }, (_, i) => revenueMilestone((i + 1) * 1000)), "USD", "em faturação nesse dia");
-  assert.deepEqual(starts, [10000]);
+  assert.deepEqual(starts, [1000]);
   assert.match(f.doc.body.children[0].children[3].textContent, /nesse dia/);
   assert.doesNotMatch(f.doc.body.children[0].children[3].textContent, /hoje/);
+  for (let i = 0; i < 10 && stage.busy; i++) [...f.timers.values()][0]();
+  assert.deepEqual(starts, Array.from({ length: 10 }, (_, i) => (i + 1) * 1000));
   stage.cancel(); assert.equal(f.timers.size, 0); assert.equal(f.doc.body.children[0].hidden, true);
   stage.destroy();
 });
@@ -117,5 +119,26 @@ test("each thousand warms the white headline towards champagne gold and increase
     assert.ok(glow <= 130);
     previousGlow = glow; previousBlue = blue;
   }
+  stage.destroy();
+});
+
+test("a combined 5k crossing retains 6k and 7k after the cinematic sequence", t => {
+  const f = setup(t), starts = [];
+  const stage = createRevenueStage(f.doc.body, { privateNumbers: () => false, onStart: event => starts.push(event.amount) });
+  stage.show([5000, 6000, 7000].map(revenueMilestone), "EUR");
+  for (let i = 0; i < 3 && stage.busy; i++) [...f.timers.values()][0]();
+  assert.deepEqual(starts, [5000, 6000, 7000]);
+  assert.equal(stage.busy, false);
+  stage.destroy();
+});
+
+test("successive live or replay crossings keep every queued thousand, including a later cinematic milestone", t => {
+  const f = setup(t), starts = [];
+  const stage = createRevenueStage(f.doc.body, { privateNumbers: () => false, onStart: event => starts.push(event.amount) });
+  for (let amount = 5000; amount <= 12000; amount += 1000) stage.show([revenueMilestone(amount)], "EUR");
+  for (let i = 0; i < 8 && stage.busy; i++) [...f.timers.values()][0]();
+  assert.deepEqual(starts, [5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000]);
+  assert.equal(stage.busy, false);
+  assert.equal(f.timers.size, 0);
   stage.destroy();
 });

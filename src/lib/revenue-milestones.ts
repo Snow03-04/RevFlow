@@ -28,10 +28,12 @@ export function createRevenueMilestoneTracker(storage?: Storage) {
       return Object.fromEntries(Object.entries(saved).filter(([, value]) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value % 1000 === 0)) as Record<string, number>;
     } catch { return {}; }
   }
-  function save(key: string, value: number, saved: Record<string, number>) {
+  function save(key: string, value: number, saved: Record<string, number>, announced = false) {
     memory.set(key, value);
     if (memory.size > 80) memory.delete(memory.keys().next().value!);
-    if (saved[key] === value) return;
+    // Entry snapshots and hidden tabs only seed their own tracker. Publishing them
+    // would consume a crossing that a visible globe has not received yet.
+    if (!announced || saved[key] === value) return;
     delete saved[key];
     const entries = Object.entries(saved).slice(-79);
     try { storage?.setItem(REVENUE_MILESTONE_KEY, JSON.stringify(Object.fromEntries([...entries, [key, value]]))); } catch { /* Private browsing: memory still deduplicates. */ }
@@ -49,7 +51,7 @@ export function createRevenueMilestoneTracker(storage?: Storage) {
         return [];
       }
       high = Math.max(previous, reached);
-      save(key, high, saved);
+      save(key, high, saved, visible && reached > previous);
       if (!visible || reached <= previous) return [];
       // Normal crossings all get their moment. A large reconciliation is coalesced to its
       // strongest milestone instead of blocking the screen with minutes of old celebrations.
@@ -60,13 +62,6 @@ export function createRevenueMilestoneTracker(storage?: Storage) {
       return Array.from({ length: (reached - previous) / 1000 }, (_, i) => revenueMilestone(previous + (i + 1) * 1000));
     },
   };
-}
-
-/** Several thresholds crossed by one event: a cinematic sequence prevails over the regular
- * celebrations around it, so one sale never plays two moments on top of each other. */
-export function prevailingMilestones(moments: RevenueMilestone[]): RevenueMilestone[] {
-  const scenes = moments.filter(moment => moment.scene);
-  return scenes.length ? [scenes[scenes.length - 1]] : moments;
 }
 
 /** The next cinematic total above `value`, to prepare its sound and scene ahead of the sale. */

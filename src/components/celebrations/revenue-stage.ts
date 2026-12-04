@@ -1,4 +1,4 @@
-import { prevailingMilestones, revenueMilestone, type RevenueMilestone } from "@/lib/revenue-milestones";
+import { revenueMilestone, type RevenueMilestone } from "@/lib/revenue-milestones";
 import { createRevenueAudio, revenueCelebrationDuration, revenueCelebrationScore, type RevenueSession } from "./revenue-audio";
 import { loadNumeralFont, NUMERAL_STACK } from "./numeral-font";
 
@@ -415,16 +415,12 @@ export function createRevenueStage(parent: HTMLElement, options: {
     },
     show(milestones: RevenueMilestone[], currency: string, caption = "em faturação hoje", sceneDelay = 0) {
       if (disposed || document.hidden) return;
-      const moments = prevailingMilestones(milestones).map(milestone => ({ milestone, currency, caption, delay: milestone.scene ? sceneDelay : 0 }));
+      const moments = milestones.map(milestone => ({ milestone, currency, caption, delay: milestone.scene ? sceneDelay : 0 }));
       if (!moments.length) return;
-      if (moments[0].milestone.scene) {
-        // 5 000, 10 000 and 20 000 prevail: regular celebrations on screen or waiting give way.
-        queue = [...queue.filter(item => item.milestone.scene), moments[0]];
-        if (active && !active.milestone.scene) { next(); return; }
-      } else queue.push(...moments);
-      // Reconciliations and accelerated replay can cross many thresholds at once.
-      const regular = queue.filter(item => !item.milestone.scene);
-      if (regular.length > 4) queue = [...queue.filter(item => item.milestone.scene), regular.reduce((best, item) => item.milestone.energy >= best.milestone.energy ? item : best)];
+      // Play crossings in order. A cinematic milestone cannot discard 6k–9k,
+      // and arrivals during a sequence wait instead of replacing earlier ones.
+      // The tracker already bounds exceptionally large reconciliation jumps.
+      queue.push(...moments);
       if (!active) next();
     },
     destroy() { disposed = true; options.onSettle = undefined; cancel(); forget(); cinema?.dispose(); cinema = null; audio.destroy(); document.removeEventListener("visibilitychange", onVisibility); reduced.removeEventListener("change", onMotion); layer.remove(); },

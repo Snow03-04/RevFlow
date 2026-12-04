@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createPresentationHold } = require("../src/lib/live/presentation-hold.ts");
 const { liveSalesTotals, REPORT_LAG_MS } = require("../src/lib/live/sales.ts");
-const { revenueMilestone, prevailingMilestones, nextRevenueScene, createRevenueMilestoneTracker } = require("../src/lib/revenue-milestones.ts");
+const { revenueMilestone, nextRevenueScene, createRevenueMilestoneTracker } = require("../src/lib/revenue-milestones.ts");
 const { revenueCelebrationScore, revenueCelebrationDuration, revenueCelebrationTrack, revenueIntroPlayed } = require("../src/components/celebrations/revenue-audio.ts");
 
 const picture = (rev) => ({ rev, byStore: { a: { rev, n: 1 } }, roas: 3, aov: 50 });
@@ -60,12 +60,9 @@ test("sales Shopify's report has not counted yet are added on top, and never twi
   assert.equal(liveSalesTotals({ a: { rev: 5005, n: 3 } }, null, "d", ["a"], landed).revenue, 5005);
 });
 
-test("5 000, 10 000 and 20 000 are cinematic and prevail over the regular celebrations around them", () => {
+test("5 000, 10 000 and 20 000 are cinematic while the intervening thousands keep their regular celebration", () => {
   assert.equal(revenueMilestone(5000).scene, "boat"); assert.equal(revenueMilestone(10000).scene, "city"); assert.equal(revenueMilestone(20000).scene, "forest");
   for (const amount of [1000, 4000, 6000, 9000, 11000, 15000, 25000, 30000]) assert.equal(revenueMilestone(amount).scene, undefined);
-  const crossed = [4000, 5000, 6000].map(revenueMilestone);
-  assert.deepEqual(prevailingMilestones(crossed).map(m => m.amount), [5000]);
-  assert.deepEqual(prevailingMilestones([6000, 7000].map(revenueMilestone)).map(m => m.amount), [6000, 7000]);
   assert.equal(nextRevenueScene(4975), 5000); assert.equal(nextRevenueScene(5005), 10000); assert.equal(nextRevenueScene(12000), 20000); assert.equal(nextRevenueScene(20005), null);
 });
 
