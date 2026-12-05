@@ -53,7 +53,7 @@ test("Creation import unlocks both ROAS regardless of campaign name; later edits
   t.mock.method(require("../src/lib/queries.ts"), "getStoreFxRates", async () => new Map());
   const pnl = require("../src/lib/trackers/queries.ts");
   t.mock.method(pnl, "getPnlSettings", async () => ({ currency: "EUR", agency_fee_fb: 0, agency_fee_google: 0, transaction_fee: 0, payment_fee_pct: 0 }));
-  t.mock.method(pnl, "getPnlYear", async () => ({ overrides: [] }));
+  t.mock.method(pnl, "getPnlYearOverrides", async () => []);
   t.mock.method(require("../src/lib/fx.ts"), "resolveFx", async () => 1);
   const campaigns = [{ id: "42", name: "BASKETS 14/09" }, { id: "43", name: "BASKETS 14/09 #2" }];
   const db = memoryDb({

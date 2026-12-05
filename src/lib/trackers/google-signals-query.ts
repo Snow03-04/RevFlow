@@ -7,10 +7,10 @@ import { compareGoogleCampaignChanges, isGoogleCampaignCreation } from "@/lib/go
 import { parseScriptCampaignId } from "@/lib/google/script-campaigns";
 import { resolveShopifyToken } from "@/lib/shopify/auth";
 import { fetchCollectionProductIds } from "@/lib/shopify/collection-products";
-import { selectAllByUser } from "@/lib/supabase/paginate";
+import { selectAllByUser, selectAllIn } from "@/lib/supabase/paginate";
 import { getStoreFxRates } from "@/lib/queries";
 import { resolveFx } from "@/lib/fx";
-import { getPnlSettings, getPnlYear } from "./queries";
+import { getPnlSettings, getPnlYearOverrides } from "./queries";
 import { fetchTrackerOrderSales } from "./sales";
 import { getGooglePnlCatalog } from "./google-pnl-query";
 import { calculateGoogleScale, googleRangeSinceChange, lastFiveCompleteDays } from "./google-scale";
@@ -18,6 +18,23 @@ import type { PnlFees } from "./pnl";
 
 // Scoped cache contains product IDs only, never access tokens or sales.
 const membershipCache = new Map<string, { expires: number; ids: string[] }>();
+
+/** Read the advertised products only; importing every variant can time out SSR. */
+export async function getGoogleSignalProducts(db: SupabaseClient<Database>, userId: string,
+  campaigns: { storeId: string | null; productHandle: string | null; manualCollection: boolean }[]) {
+  const handlesByStore = new Map<string, Set<string>>();
+  for (const campaign of campaigns) {
+    if (!campaign.storeId || !campaign.productHandle || campaign.manualCollection) continue;
+    const handles = handlesByStore.get(campaign.storeId) ?? new Set<string>();
+    handles.add(campaign.productHandle);
+    handlesByStore.set(campaign.storeId, handles);
+  }
+  return (await Promise.all([...handlesByStore].map(([storeId, handles]) =>
+    selectAllIn<Pick<Tables<"products">, "handle" | "shopify_product_id" | "shopify_connection_id">>(db,
+      "products", "handle,shopify_product_id,shopify_connection_id", userId, "handle", [...handles],
+      (q) => q.eq("shopify_connection_id", storeId)),
+  ))).flat();
+}
 
 export async function getGoogleSignals(db: SupabaseClient<Database>, userId: string, currency: string) {
   const [{ data: settings, error }, changes] = await Promise.all([
@@ -41,11 +58,12 @@ export async function getGoogleSignals(db: SupabaseClient<Database>, userId: str
     if (campaignRange && campaignRange.from < range.from) range.from = campaignRange.from;
   }
   const iso = ({ "€": "EUR", "$": "USD", "£": "GBP" } as Record<string, string>)[currency] ?? currency;
+  const catalogPromise = getGooglePnlCatalog(db, userId, Number(today.slice(0, 4)), range);
   const [catalog, orders, connections, products, rates, pnl] = await Promise.all([
-    getGooglePnlCatalog(db, userId, Number(today.slice(0, 4)), range),
+    catalogPromise,
     fetchTrackerOrderSales(db, userId, range, settings?.timezone ?? "UTC", "all"),
     selectAllByUser<Tables<"shopify_connections">>(db, "shopify_connections", "*", userId),
-    selectAllByUser<Pick<Tables<"products">, "handle" | "shopify_product_id" | "shopify_connection_id">>(db, "products", "handle,shopify_product_id,shopify_connection_id", userId),
+    catalogPromise.then((catalog) => getGoogleSignalProducts(db, userId, catalog.options)),
     getStoreFxRates(db, userId, iso, settings?.fx_rate_override, true, settings?.currency ?? iso),
     getPnlSettings(db, userId),
   ]);
@@ -53,7 +71,7 @@ export async function getGoogleSignals(db: SupabaseClient<Database>, userId: str
   const years = Array.from({ length: Number(range.to.slice(0, 4)) - firstYear + 1 }, (_, i) => firstYear + i);
   const feeCurrency = ({ "€": "EUR", "$": "USD", "£": "GBP" } as Record<string, string>)[pnl.currency] ?? pnl.currency;
   const feeFx = await resolveFx(feeCurrency, iso, { required: true });
-  const overrides = (await Promise.all(years.map((year) => getPnlYear(db, userId, year)))).flatMap((y) => y.overrides);
+  const overrides = (await Promise.all(years.map((year) => getPnlYearOverrides(db, userId, year)))).flat();
   const fees = (date: string): PnlFees => {
     const o = overrides.find((o) => o.year === Number(date.slice(0, 4)) && o.month === Number(date.slice(5, 7)));
     return { feeFb: Number(o?.agency_fee_fb ?? pnl.agency_fee_fb), feeGoogle: Number(o?.agency_fee_google ?? pnl.agency_fee_google),

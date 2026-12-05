@@ -181,6 +181,32 @@ test("Kill/discale requires complete costs, active status and a known break-even
   }
 });
 
+test("Signal product reads stay scoped and retain all variants beyond the first page", async () => {
+  const { getGoogleSignalProducts } = require("../src/lib/trackers/google-signals-query.ts");
+  const row = { user_id: "u", shopify_connection_id: "s", handle: "coat", shopify_product_id: "p" };
+  const db = memoryDb({ products: [
+    ...Array.from({ length: 1205 }, (_, i) => ({ ...row, id: `variant-${i}` })),
+    ...Array.from({ length: 1500 }, (_, i) => ({ ...row, id: `unrelated-${i}`, handle: "unadvertised" })),
+    { ...row, id: "second-store", shopify_connection_id: "second", shopify_product_id: "second-p" },
+    { ...row, id: "wrong-store", shopify_connection_id: "unrelated-store" },
+    { ...row, id: "wrong-user", user_id: "other-user" },
+    { ...row, id: "manual", handle: "manual-only" },
+  ] });
+  const scope = { storeId: "s", productHandle: "coat", manualCollection: false };
+  const products = await getGoogleSignalProducts(db, "u", [scope, scope,
+    { ...scope, storeId: "second" }, { ...scope, storeId: null },
+    { ...scope, productHandle: null }, { ...scope, productHandle: "manual-only", manualCollection: true },
+  ]);
+  assert.equal(products.length, 1206);
+  assert.deepEqual([...new Set(products.map(p => p.shopify_product_id))].sort(), ["p", "second-p"]);
+  assert.equal(db.reads.filter(r => r.table === "products").reduce((n, r) => n + r.rows, 0), 1206);
+  assert.equal(db.reads.length, 3, "duplicate campaigns share the same scoped, paginated lookup");
+  const empty = memoryDb({ products: [row] });
+  assert.deepEqual(await getGoogleSignalProducts(empty, "u", [{ ...scope, manualCollection: true }]), []);
+  assert.equal(empty.reads.length, 0, "collection-only campaigns do not load the product catalogue");
+  assert.equal(db.writes.length, 0);
+});
+
 test("Signals use the newest edit of the exact campaign, isolated by user, store and Google account", async (t) => {
   const dateModule = require("../src/lib/date.ts");
   const catalogModule = require("../src/lib/trackers/google-pnl-query.ts");
@@ -196,7 +222,7 @@ test("Signals use the newest edit of the exact campaign, isolated by user, store
   t.mock.method(salesModule, "fetchTrackerOrderSales", async () => [sale, { ...sale, id: "other-order", storeId: "other" }]);
   t.mock.method(queries, "getStoreFxRates", async () => new Map());
   t.mock.method(pnlQueries, "getPnlSettings", async () => ({ currency: "EUR", agency_fee_fb: 0, agency_fee_google: 0, transaction_fee: 0, payment_fee_pct: 0 }));
-  t.mock.method(pnlQueries, "getPnlYear", async () => ({ overrides: [] }));
+  t.mock.method(pnlQueries, "getPnlYearOverrides", async () => []);
   t.mock.method(fx, "resolveFx", async () => 1);
   const db = memoryDb({
     products: ["s", "other"].map((storeId) => ({ user_id: "u", handle: "coat", shopify_product_id: "p", shopify_connection_id: storeId })),
@@ -290,7 +316,7 @@ test("Signals fetch all post-edit days and fee years with separate reset dates p
   });
   t.mock.method(queries, "getStoreFxRates", async () => new Map());
   t.mock.method(pnlQueries, "getPnlSettings", async () => ({ currency: "EUR", agency_fee_fb: 0, agency_fee_google: 0, transaction_fee: 0, payment_fee_pct: 0 }));
-  t.mock.method(pnlQueries, "getPnlYear", async (_db, _user, year) => { years.push(year); return { overrides: [] }; });
+  t.mock.method(pnlQueries, "getPnlYearOverrides", async (_db, _user, year) => { years.push(year); return []; });
   t.mock.method(fx, "resolveFx", async () => 1);
   const db = memoryDb({
     settings: [{ user_id: "u", timezone: "Europe/Lisbon" }],
