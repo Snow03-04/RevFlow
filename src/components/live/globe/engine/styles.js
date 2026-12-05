@@ -263,7 +263,6 @@ header > * { pointer-events: auto; }
   .week { order: 7; flex: none; height: 150px; max-height: none; }
   .odo { font-size: clamp(66px, 21vw, 150px); }
   #pace { height: 170px; }
-  #clock { display: none; }
   #banner { top: 64px; width: max-content; max-width: 92vw; }
   .brand { font-size: 13px; letter-spacing: 0.2em; }
 }
@@ -317,4 +316,11 @@ header > * { pointer-events: auto; }
   color: var(--ink); background: rgba(40, 14, 14, 0.86); border: 1px solid rgba(255, 156, 147, 0.45); }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (max-width: 1020px) { .brand em { display: none; } #chips { justify-content: flex-start; margin: 0; } }
+@media (max-width: 640px) {
+  header { position: relative; flex-wrap: wrap; gap: 6px; }
+  .top { flex: 0 0 100%; gap: 6px; }
+  #clock { position: absolute; top: 0; right: 0; line-height: 26px; text-align: right; }
+  #live { margin-right: auto; }
+  #days, #demo, #banner { top: calc(max(14px, env(safe-area-inset-top)) + 74px); }
+}
 `;
