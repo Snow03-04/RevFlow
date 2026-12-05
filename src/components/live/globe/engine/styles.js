@@ -323,4 +323,26 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-
   #live { margin-right: auto; }
   #days, #demo, #banner { top: calc(max(14px, env(safe-area-inset-top)) + 74px); }
 }
+/* In landscape, keep the globe beside revenue and inside the first screen. */
+@media (max-width: 1020px) and (max-height: 560px) and (orientation: landscape) {
+  #app { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: auto minmax(160px, calc(100dvh - max(14px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)) - 90px)) auto;
+    padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  header { grid-row: 1; flex-wrap: nowrap; gap: 12px; }
+  .top { flex: 0 0 auto; gap: 6px; }
+  #clock { position: static; line-height: normal; }
+  #live { margin-right: 0; }
+  .hero { grid-column: 1; grid-row: 2; align-self: center; min-width: 0; }
+  .label { font-size: 13px; }
+  .odo { font-size: clamp(40px, 7vw, 72px); }
+  #slot { grid-column: 2; grid-row: 2; height: auto; margin: 0; }
+  .gw.private-money #slot { grid-column: 1 / -1; }
+  #chips { grid-column: 1 / -1; grid-row: 3; }
+  .kpis { grid-column: 1 / -1; grid-row: 4; }
+  .right { grid-column: 1 / -1; grid-row: 5; }
+  .pace { grid-column: 1 / -1; grid-row: 6; }
+  .week { grid-column: 1 / -1; grid-row: 7; }
+  #days, #demo, #banner { top: calc(max(14px, env(safe-area-inset-top)) + 44px); }
+  #days, #demo { max-height: calc(100dvh - max(14px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)) - 52px); overflow-y: auto; }
+}
 `;
