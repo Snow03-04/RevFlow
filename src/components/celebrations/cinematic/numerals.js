@@ -91,6 +91,13 @@ function simplify(loop, tolerance) {
   span(0, far); span(far, n);
   return loop.filter((_, i) => keep[i]);
 }
+/** The same outline with a point at least every `step`: a straight side can then bend with whatever deforms the solid. */
+function densify(loop, step) {
+  const out = [];
+  for (let i = 0, n = loop.length; i < n; i++) { const p = loop[i], q = loop[(i + 1) % n], pieces = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / step));
+    for (let k = 0; k < pieces; k++) out.push([p[0] + ((q[0] - p[0]) * k) / pieces, p[1] + ((q[1] - p[1]) * k) / pieces]); }
+  return out;
+}
 const area = (loop) => { let a = 0; for (let i = 0, n = loop.length; i < n; i++) { const p = loop[i], q = loop[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
 function inside(point, loop) {
   let c = false; const [x, y] = point;
@@ -102,7 +109,7 @@ function inside(point, loop) {
  * The characters of `text` in the page's font as shapes: capital height 1, baseline at y = -0.5,
  * centred on x = 0. Also the distance field of the same drawing, for relief and lines on the faces.
  */
-export function traceText(text, family, { px = 300, spread = 46 } = {}) {
+export function traceText(text, family, { px = 300, spread = 46, dense = 0 } = {}) {
   const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
   // (the face has one weight: asked for a heavier one, a browser would only smear its narrow counters)
   const font = `${px}px ${family}`, tracking = `${px * 0.012}px`;
@@ -121,7 +128,8 @@ export function traceText(text, family, { px = 300, spread = 46 } = {}) {
   for (let i = 0; i < n; i++) alpha[i] = rgba[i * 4 + 3] / 255;
   const scale = 1 / cap, cx = pad + inkWidth / 2, cy = baseline - cap / 2;
   const toObject = ([x, y]) => [(x - cx) * scale, (cy - y) * scale];
-  const loops = outlines(alpha, W, H).map((loop) => simplify(loop, 0.09).map(toObject)).filter((loop) => loop.length > 3 && Math.abs(area(loop)) > 1e-5);
+  const loops = outlines(alpha, W, H).map((loop) => simplify(loop, 0.09).map(toObject)).filter((loop) => loop.length > 3 && Math.abs(area(loop)) > 1e-5)
+    .map((loop) => (dense > 0 ? densify(loop, dense) : loop));
   // which outlines are holes: those that lie inside an odd number of the others
   const depth = loops.map((loop, i) => loops.reduce((d, other, j) => d + (i !== j && inside(loop[0], other) ? 1 : 0), 0));
   const shapes = [];
@@ -251,21 +259,30 @@ const FINISH = {
  * uSweep (position of the travelling glint), uTime, uColorA/uColorB (neon colours).
  * `edges` are points along the outline of every character `[x, y, nx, ny]` (block space), for
  * whatever a scene wants to hang on them: flames, sparks.
+ *
+ * A scene that does something of its own to the amount (melts it, breaks its light) adds to the finish with `extra`:
+ * `(which, traced) => ({ uniforms, vertexPars, vertex, normalVertex, fragmentPars, color, surface, normal, emissive, final })`,
+ * called for the figures (`which` 0) and for the currency sign (1). `vertex` may move `transformed` (the shadow follows);
+ * `normalVertex` runs where `objectNormal` can still be turned to match. `dense` puts a point at least that often along
+ * every outline, so that straight sides can bend.
  */
-export function createAmount(text, symbol, symbolFirst, family, { finish = "metal", tone = 1, depth = 0.3, bevel = 0.028, air = null, signScale = 0.64 } = {}) {
+export function createAmount(text, symbol, symbolFirst, family, { finish = "metal", tone = 1, depth = 0.3, bevel = 0.028, air = null, signScale = 0.64, extra = null, dense = 0 } = {}) {
   const uniforms = { uTime: { value: 0 }, uPower: { value: 0 }, uHeat: { value: 0 }, uSweep: { value: -9 }, uDepth: { value: depth },
     uColorA: { value: new THREE.Vector3(1, 0.12, 0.62) }, uColorB: { value: new THREE.Vector3(0.48, 0.14, 1) } };
   const block = new THREE.Group(), parts = [], edges = [];
   const make = (string, scale) => {
-    const traced = traceText(string, family);
+    const traced = traceText(string, family, { dense: dense / scale });
     const cut = scale < 1 ? bevel : bevel / scale;   // (the bars of a currency sign are thin: its edge is cut finer than the figures')
-    const { material, hooks } = FINISH[finish]({ tone, bevel: cut });
-    inject(material, { ...hooks, air, uniforms: { ...uniforms, uField: { value: traced.field.texture }, uFieldMap: { value: traced.field.map }, uFieldReach: { value: traced.field.reach } },
-      vertexPars: PARS_VERT, vertex: "", fragmentPars: PARS_FRAG + (hooks.fragmentPars || "") });
+    const { material, hooks } = FINISH[finish]({ tone, bevel: cut }), more = extra ? extra(parts.length, traced) : {}, join = (key) => (hooks[key] || "") + (more[key] || "");
+    inject(material, { ...hooks, air, uniforms: { ...uniforms, uField: { value: traced.field.texture }, uFieldMap: { value: traced.field.map }, uFieldReach: { value: traced.field.reach }, ...(more.uniforms || {}) },
+      vertexPars: PARS_VERT + (more.vertexPars || ""), vertex: more.vertex || "", fragmentPars: PARS_FRAG + join("fragmentPars"),
+      color: join("color"), surface: join("surface"), normal: join("normal"), emissive: join("emissive"), final: join("final") });
     // (the varyings are set without touching the vertices, so the stock shadow pass still fits)
     const compile = material.onBeforeCompile;
-    material.onBeforeCompile = (shader, renderer) => { compile(shader, renderer); shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>\n${VERT}`); };
+    material.onBeforeCompile = (shader, renderer) => { compile(shader, renderer); shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>\n${VERT}`);
+      if (more.normalVertex) shader.vertexShader = shader.vertexShader.replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\n${more.normalVertex}`); };
     const mesh = new THREE.Mesh(solid(traced, depth / scale, cut), material);
+    if (material.userData.depthMaterial) mesh.customDepthMaterial = material.userData.depthMaterial;
     mesh.scale.setScalar(scale); mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.userData = { traced, scale, width: traced.width * scale };
     block.add(mesh); parts.push(mesh);

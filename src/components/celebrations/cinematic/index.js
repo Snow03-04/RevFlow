@@ -28,6 +28,8 @@ export function createCinema(canvas) {
       const sequence = await loaded.create({ ...context, film }); const built = performance.now() - started;
       // No shader is left to compile on the first frame it is needed: that would freeze the picture mid-sequence.
       for (const [scene, camera] of sequence.warm ?? []) await film.compile(scene, camera);
+      // …and what only enters the picture later (a figure, a light, a shadow it casts) is drawn once now, out of sight, for the same reason
+      await sequence.rehearse?.(film);
       globalThis.__revflowTrace?.prepared?.(kind, performance.now() - started, built);
       if (sequence.debug) sequence.debug.prepare = `build ${Math.round(built)} ms + compile ${Math.round(performance.now() - started - built)} ms`;
       return sequence;

@@ -9,7 +9,7 @@ import { BURN_PANELS as MAXR, BURN_SEATS as SEATS } from "./ui-fx";
 
 const MAXH = MAXR * SEATS;
 const FRAGMENT = /* glsl */ `
-uniform vec2 uRes; uniform float uDpr, uTime, uAll; uniform int uCount; uniform sampler2D tNoise;
+uniform vec2 uRes; uniform float uDpr, uTime, uAll, uBeat; uniform int uCount; uniform sampler2D tNoise;
 uniform vec4 uRects[${MAXR}];      // each panel: left, top, width, height (CSS pixels)
 uniform vec2 uEdge[${MAXR}];       // how ragged its burning edge is (pixels); whether it is alight
 uniform vec4 uHoles[${MAXH}];      // each seat of fire: x, y, how far it has eaten, the second it caught
@@ -46,7 +46,7 @@ void main() {
       col += coal * charred; cover = max(cover, charred * mix(.55, 1., deep));
       // the edge itself: a line of white heat, and the orange it throws on either side
       float flick = .78 + .22 * sin(uTime * 17. + p.x * .3 + p.y * .23);
-      col += (vec3(1.7, 1.05, .46) * exp(-abs(D) / 1.9) + vec3(1.5, .4, .04) * exp(-abs(D) / 7.) * .9) * (.5 + .5 * fierce) * flick;
+      col += (vec3(1.7, 1.05, .46) * exp(-abs(D) / 1.9) + vec3(1.5, .4, .04) * exp(-abs(D) / (7. + 9. * uBeat)) * .9) * (.5 + .5 * fierce) * flick * (1. + .5 * uBeat);
       // its glow inside the hole, on whatever is behind the panel
       col += vec3(.9, .2, .02) * exp(D / (1.1 * M)) * (1. - there) * .2;
     }
@@ -54,7 +54,7 @@ void main() {
     float lean = cloud(vec2(p.y * .004 - uTime * .35, fi * .13)) - .5, fl = 0., sm = 0.;
     for (int k = 0; k < 13; k++) { float s = (float(k) + .5) * 12.; vec2 q = p + vec2(lean * s * .7, s), qq = abs(q - c) - half_;
       if (max(qq.x, qq.y) > 0.) continue;
-      float Dq = burnt(q, i), hot = smoothstep(.36, .66, cloud(q * .0045 + vec2(uTime * .06, fi * .21))), tall = 40. + 120. * hot;
+      float Dq = burnt(q, i), hot = smoothstep(.36, .66, cloud(q * .0045 + vec2(uTime * .06, fi * .21))), tall = (40. + 120. * hot) * (1. + .3 * uBeat);
       fl += exp(-Dq * Dq / 110.) * (.05 + .95 * hot * hot) * max(0., 1. - s / tall) * .72; }
     for (int k = 0; k < 5; k++) { float s = 60. + (float(k) + .5 + grain) * 68.; vec2 q = p + vec2(lean * s * 1.1 + sin(uTime * .7 + fi) * s * .12, s), qq = abs(q - c) - half_;
       if (max(qq.x, qq.y) > 0.) continue;
@@ -81,18 +81,18 @@ void main() {
   for (int l = 0; l < 3; l++) { float cellSize = l == 0 ? 58. : l == 1 ? 34. : 19., speed = l == 0 ? 130. : l == 1 ? 200. : 290.;
     vec2 g = vec2(p.x + sin(p.y * .01 + uTime + float(l)) * 24., p.y + uTime * speed) / cellSize, id = floor(g), q = fract(g) - .5; vec2 rnd = hash22(id + float(l) * 17.);
     vec2 at = q - (rnd - .5) * .7; at.y *= .45;
-    col += vec3(2.2, .8, .16) * smoothstep(.07, 0., length(at)) * step(.8, hash21(id + 3.)) * uAll * (.45 + .55 * sin(uTime * 9. + rnd.x * 30.)); }
-  col += vec3(.5, .05, .0) * uAll * .12 * smoothstep(.2, 1., length(p / screen - .5) * 1.5);      // the whole frame reddens
+    col += vec3(2.2, .8, .16) * smoothstep(.07, 0., length(at)) * step(.8 - .1 * uBeat, hash21(id + 3.)) * uAll * (.45 + .55 * sin(uTime * 9. + rnd.x * 30.)) * (1. + .6 * uBeat); }
+  col += vec3(.5, .05, .0) * uAll * (.12 + .1 * uBeat) * smoothstep(.2, 1., length(p / screen - .5) * 1.5);      // the whole frame reddens, and throbs with the lows
   float a = clamp(max(max(cover, haze), max(col.r, col.g) * .9), 0., 1.);
   gl_FragColor = vec4(clamp(col, 0., 1.), a);
 }`;
 
 /**
- * `noise` is the scene's cloud texture (see particles.js). Returns `{ flat, set(panels, t, film, all) }`: `flat` is the scene to
- * hand to the film, and `set` takes what `createBurn().apply(t)` returned.
+ * `noise` is the scene's cloud texture (see particles.js). Returns `{ flat, set(panels, t, film, all, beat) }`: `flat` is the scene to
+ * hand to the film, and `set` takes what `createBurn().apply(t)` returned; `beat` (0–1) is how hard the music has just hit.
  */
 export function createPageFire({ noise }) {
-  const uniforms = { uRes: { value: new THREE.Vector2(1, 1) }, uDpr: { value: 1 }, uTime: { value: 0 }, uCount: { value: 0 }, uAll: { value: 0 }, tNoise: { value: noise },
+  const uniforms = { uRes: { value: new THREE.Vector2(1, 1) }, uDpr: { value: 1 }, uTime: { value: 0 }, uCount: { value: 0 }, uAll: { value: 0 }, uBeat: { value: 0 }, tNoise: { value: noise },
     uRects: { value: Array.from({ length: MAXR }, () => new THREE.Vector4()) }, uEdge: { value: Array.from({ length: MAXR }, () => new THREE.Vector2()) },
     uHoles: { value: Array.from({ length: MAXH }, () => new THREE.Vector4(0, 0, -1e4, 1e4)) }, uFrom: { value: Array.from({ length: MAXH }, () => new THREE.Vector4()) } };
   const flat = new THREE.Scene();
@@ -100,9 +100,9 @@ export function createPageFire({ noise }) {
     vertexShader: `void main() { gl_Position = vec4(position.xy, 0., 1.); }`, fragmentShader: FRAGMENT }));
   quad.geometry.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)); quad.frustumCulled = false; flat.add(quad);
   return { flat, uniforms,
-    set(panels, t, film, all) {
+    set(panels, t, film, all, beat = 0) {
       const [w, h] = film.size;
-      uniforms.uRes.value.set(w, h); uniforms.uDpr.value = w / Math.max(1, window.innerWidth); uniforms.uTime.value = t; uniforms.uAll.value = all; uniforms.uCount.value = Math.min(MAXR, panels.length);
+      uniforms.uRes.value.set(w, h); uniforms.uDpr.value = w / Math.max(1, window.innerWidth); uniforms.uTime.value = t; uniforms.uAll.value = all; uniforms.uBeat.value = beat; uniforms.uCount.value = Math.min(MAXR, panels.length);
       panels.slice(0, MAXR).forEach((b, i) => { uniforms.uRects.value[i].set(b.x, b.y, b.w, b.h); uniforms.uEdge.value[i].set(b.ragged, b.lit);
         b.seats.forEach((s, j) => { uniforms.uHoles.value[i * SEATS + j].set(s[0], s[1], s[2], s[3]); uniforms.uFrom.value[i * SEATS + j].set(s[4], s[5], s[6], 0); }); });
     } };

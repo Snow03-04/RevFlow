@@ -212,10 +212,14 @@ export async function createRunner({ air, light = null, pause = async () => {} }
   const rig = createRig(group), B = rig.named;
   for (const [name, parent, at, rest, order] of plan()) rig.bone(name, parent, at, rest, order);
   const skeleton = rig.skeleton(), meshes = {};
+  // The camera of the sequence starts inside his head and backs out of it. Whatever of him is within a hand's breadth of the
+  // lens is not drawn, and over the next half metre he thickens grain by grain; and from that close his inside is not drawn
+  // at all (it is lit, for the light that shows through him when he burns). Nothing of it is seen, and nothing pops.
+  const NEARBY = /* glsl */ `{ float away = length(vViewPosition); if ((!gl_FrontFacing && away < 1.4) || smoothstep(.42, .95, away) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))))) discard; }`;
   const make = ([a, b, weave, depth, roughA, roughB, hairy, skin]) => { const m = inject(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, envMapIntensity: 0.35, side: THREE.DoubleSide, shadowSide: THREE.FrontSide }), { air,
       uniforms: { ...uniforms, ...(light ? light.uniforms : {}), uTintA: { value: new THREE.Vector3(...a) }, uTintB: { value: new THREE.Vector3(...b) }, uCloth: { value: new THREE.Vector4(weave, depth, roughA, roughB) }, uHairy: { value: hairy }, uSkin: { value: skin } },
       vertexPars: `attribute float aTag, aShade; varying float vTag, vShade;`, vertex: `vTag = aTag; vShade = aShade;`,
-      fragmentPars: NOISE + (light ? light.pars : `vec3 firelight(vec3 w) { return vec3(0.); }`) + PARS, color: COLOR, surface: SURFACE, normal: NORMAL, emissive: EMISSIVE });
+      fragmentPars: NOISE + (light ? light.pars : `vec3 firelight(vec3 w) { return vec3(0.); }`) + PARS, color: NEARBY + COLOR, surface: SURFACE, normal: NORMAL, emissive: EMISSIVE });
     m.customProgramCacheKey = () => "rf-runner-" + (light ? "lit" : "bare"); materials.push(m); return m; };   // (one program for every part: only their colours differ)
   for (const [part, wear] of [["top", WEAR.top], ["trousers", WEAR.trousers], ["head", WEAR.head], ["handL", WEAR.hand], ["handR", WEAR.hand], ["shoeL", WEAR.shoe], ["shoeR", WEAR.shoe]]) {
     const geometry = sculptGeometry(carved[part]); geometries.push(geometry); meshes[part] = rig.skin(skeleton, geometry, make(wear)); }

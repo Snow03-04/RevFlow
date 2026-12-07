@@ -4,6 +4,7 @@ import { setRevenueSound, setRevenueVolume, revenueSoundEnabled, revenueCelebrat
 import { privateGlobe, setPrivateGlobe } from "@/lib/appearance";
 import { REVENUE_MILESTONE_KEY, revenueMilestone } from "@/lib/revenue-milestones";
 import { loadNumeralFont } from "@/components/celebrations/numeral-font";
+import { TUNE, TUNE_DEFAULTS } from "@/components/celebrations/cinematic/forest-beat";
 import { createSim } from "./sim";
 
 const sim = createSim();
@@ -122,8 +123,36 @@ document.addEventListener("change", async (event) => {
   if (result.ok && result.replaced) setTimeout(() => location.reload(), 2600);
 });
 
+// ---- the 20 000, played from any of its moments, and how hard it leans on each of its effects (kept on this machine only)
+const TUNE_KEY = "revflow.preview.tune.2", tune = $("tune");
+window.__tune = TUNE;
+try { Object.assign(TUNE, JSON.parse(localStorage.getItem(TUNE_KEY) || "{}")); } catch { /* as designed */ }
+function paintTune() {
+  for (const input of tune.querySelectorAll("[data-tune]")) { const key = input.dataset.tune;
+    if (input.type === "checkbox") { input.checked = TUNE[key] > 0.5; continue; }
+    const ms = input.dataset.unit === "ms", value = Math.round(TUNE[key] * (ms ? 1000 : 100)); input.value = value; input.nextElementSibling.textContent = ms ? `${value} ms` : `${value} %`; }
+  const changed = Object.keys(TUNE_DEFAULTS).filter((key) => Math.abs(TUNE[key] - TUNE_DEFAULTS[key]) > 1e-6);
+  $("tune-values").textContent = changed.length ? changed.map((key) => `${key} ${key === "lead" ? Math.round(TUNE[key] * 1000) + " ms" : key === "finale" ? (TUNE[key] > 0.5 ? "ligado" : "desligado") : Math.round(TUNE[key] * 100) + " %"}`).join(" · ") : "tudo como eu deixei";
+  $("tune-new").classList.toggle("on", !changed.length);
+  $("tune-old").classList.toggle("on", ["punch", "shake", "image", "world", "wave", "finale"].every((key) => TUNE[key] === 0));
+}
+/** Keep what was moved away from the design, and only that: a new design reaches a slider nobody touched. */
+function keepTune() { try { const moved = Object.fromEntries(Object.keys(TUNE_DEFAULTS).filter((key) => Math.abs(TUNE[key] - TUNE_DEFAULTS[key]) > 1e-6).map((key) => [key, TUNE[key]])); localStorage.setItem(TUNE_KEY, JSON.stringify(moved)); localStorage.removeItem("revflow.preview.tune"); } catch { /* this session only */ } }
+tune.addEventListener("input", (event) => { const input = event.target.closest("[data-tune]"); if (!input) return;
+  TUNE[input.dataset.tune] = input.type === "checkbox" ? (input.checked ? 1 : 0) : Number(input.value) / (input.dataset.unit === "ms" ? 1000 : 100); paintTune(); keepTune(); });
+$("tune-tab").onclick = () => { tune.classList.toggle("closed"); $("tune-tab").textContent = tune.classList.contains("closed") ? "Afinar os 20 000 ▴" : "Afinar os 20 000 ▾"; };
+$("tune-new").onclick = () => { Object.assign(TUNE, TUNE_DEFAULTS); paintTune(); keepTune(); };
+$("tune-old").onclick = () => { Object.assign(TUNE, TUNE_DEFAULTS, { punch: 0, shake: 0, image: 0, world: 0, wave: 0, finale: 0 }); paintTune(); keepTune(); };
+tune.addEventListener("click", async (event) => { const button = event.target.closest("[data-from]"); if (!button) return;
+  scenario++; dock.classList.add("closed");
+  if (!handle?.state.ready) await boot(19975);
+  handle.stage.cancel();
+  // (the stage is given a moment to put the page back before the next sequence takes it as it is)
+  await sleep(120); handle.stage.show([revenueMilestone(20000)], "EUR", "em faturação hoje", 0, Number(button.dataset.from)); });
+paintTune();
+
 async function start() {
-  $("start").remove(); dock.hidden = false; dock.classList.remove("closed");
+  $("start").remove(); dock.hidden = false; dock.classList.remove("closed"); tune.hidden = false;
   setRevenueVolume(1);
   await boot(3460);
   paint();

@@ -5,37 +5,49 @@
 //
 // The whole flight is cut to the music (seconds of the clip, which starts with the scene):
 //   12.90  the beat drops         → out of the fire and into the trees at a sprint
-//   17.0   first look back        → far behind, between the trunks, something black is running
+//   13–16.4 the 5 000              → dead ahead through the trunks, a light that is not fire: its neon, broken, flaring on every clap
+//   17.0   first look back        → far behind, between the trunks, something black is running — into that light
 //   20.95  a burning log          → jumped
 //   23.9   second look            → it is nearer
 //   28.94  the lone hit           → a tree comes down across the way, a stride ahead; over it
 //   30.75  third look             → it takes the trunk in one leap
 //   36.9–40.9 the bridge          → planks over a river of lava; a glance down between them;
 //   38.5   fourth look            → it is on the bridge, close enough to read the plate on its chain: HOLD
-//   44.5   fifth look, short      → still there
+//   41–43.6 the 10 000             → off the bridge, beside the way: its gold, fallen and half melted into a pool of itself
+//   44.5   fifth look, short      → still there, against the glow of it
 //   47.4   another log, jumped    → 48.22 the last look: it catches the log, goes down and is left behind
 //   50.2–53.25                    → eyes front; the run slows to a walk and stops, bent over, out of breath
-//   54.00  the amount             → it tears up out of the ground, white-hot, and the head goes up with it
+//   51.0–53.0                     → far ahead, where the amount will stand, the ground splits, and the split runs this way; it reaches
+//                                   the feet on the downbeat, under the eyes of whoever is bent over them — a cleft with fire at the bottom
+//   54.00  the amount             → where that cleft began it tears up out of the ground, white-hot, and the head goes up with it;
+//                                   the ground splits all round it, and its blast arrives on the next beat
 //   57.4   the camera leaves the eyes: a figure, small, before the amount
 //   59.52–62.02 the break         → it catches fire from the feet up and leaves the ground
 //   62.02  the beat returns       → everything it was goes up in a column of fire
+//   64.07  a bar later            → the camera is thrown back out the way it came: the whole run, backwards, in a second
+//   65.07                         → out through the fire it came in by, and out of the globe: the page is put back as it burnt, in reverse
+//
+// The picture moves on the music as it is played (forest-beat.js): the beats of the bar push the frame in a little and
+// knock the camera, a clap cracks it, and fire and light everywhere breathe with the lows.
 import * as THREE from "three";
 import { clamp, lerp, seg, smooth, easeOut, easeIn, rng, NOISE, ADD, canvasTexture, drawBag, loadImage, disposeTree } from "./base";
 import { bake, CHARRED, ASH, ROCK, PLANKS } from "./bake";
 import { surfaceMaterial, inject, createAir, AIR } from "./materials";
 import { createAmount, formatAmount, studioEnvironment } from "./numerals";
-import { createSun, createCurve, handheld, beatPulse, beatGrid } from "./rig";
+import { createSun, createCurve, handheld, beatGrid } from "./rig";
 import { growTree, skinTree, treeCapsules, capsuleDistance } from "./trees";
 import { createFlames, createSmoke, createEmbers, aimEmbers, flameNoise } from "./particles";
 import { createFireworks, aimFireworks, planShells, createGlow } from "./kit";
-import { createBurn, primeBurn } from "./ui-fx";
+import { createBurn, primeBurn, createAfterglow, clearAfterglow } from "./ui-fx";
 import { createPageFire } from "./forest-page";
 import { createCreature } from "./forest-creature";
 import { createRunner, EYE } from "./forest-runner";
 import { createBridge, BRIDGE_PARS, BRIDGE_VERTEX } from "./forest-bridge";
+import { TUNE, musicAt, hitNear, beatAt } from "./forest-beat";
+import { createRelics } from "./forest-relics";
 
 // ---- the music (measured on the clip)
-const BEAT = 0.5013, FIRST_BEAT = 0.368, DROP = 12.9, BAR = 2.0052;
+const BEAT = 0.5013, DROP = 12.9, BAR = 2.0052;       // (the run was laid out on these; what the picture does on each hit follows the recording: forest-hits.js)
 const BREAK = [59.52, 62.02];
 // ---- the chase (seconds of the clip)
 const BURN = 5;                                    // seconds the interface takes to burn away
@@ -90,6 +102,8 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(64, 16 / 9, 0.22, 2400);
   const GLOBE_FROM = 3.4, GLOBE_TO = 9.2, DIVE_FROM = 9.6, GLARE_FROM = 11.6;
+  // ---- the blows of the music the picture is cut on, each where the recording has it
+  const HIT_DROP = hitNear(12.85), HIT_WAVE = hitNear(reveal + 1), YANK = hitNear(64.06), EXIT = beatAt(104);
   let burn = null;   // the panels are measured when the timeline starts, not when the scene is built
   const primed = host ? primeBurn(host) : null;      // …but the browser is told now that they are going to be cut
 
@@ -206,8 +220,24 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     return out.set(x, Math.max(HERE.y + awayHigh(t), ground(x, z) + 0.36), z);
   }
 
+  // …or, when the beat has returned and a bar has gone by, it is thrown back out the way it came: the whole run, backwards
+  const whenAt = (distance) => { let a = DROP, b = STOP; for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (ran(m) < distance) a = m; else b = m; } return (a + b) / 2; };
+  const BACK_0 = awayBack(YANK), yankFrom = new THREE.Vector3(), yankOff = new THREE.Vector3();
+  /** How far back along the run the camera has been pulled at `t` (m from where the run ended): a tug, then gone. */
+  const pulled = (t) => { const u = seg(t, YANK, EXIT); return BACK_0 + (RUN - 5 - BACK_0) * (0.035 * easeOut(seg(u, 0, 0.16), 2) + 0.965 * Math.pow(u, 2.5)); };
+  function yankAt(t, out) {
+    const u = seg(t, YANK, EXIT);
+    eyesAt(whenAt(RUN - BACK_0), yankFrom); cameraAt(YANK, yankOff).sub(yankFrom);
+    eyesAt(whenAt(RUN - pulled(t)), out); out.y += 0.3 * smooth(0.1, 0.5, u);
+    return out.addScaledVector(yankOff, 1 - smooth(0, 0.34, u));
+  }
+
   // ------------------------------------------------------------------ shared state of the shaders
   const tau = { value: 0 }, ember = { value: 1 }, shock = { value: -1 }, blast = { value: 0 }, fireLight = { value: 1 }, ring = { value: -1 }, ring2 = { value: -1 };
+  const crack = { value: 0 }, crackHeat = { value: 0 };      // how far from the amount the ground has split open, and how hot the splits run
+  const first = { value: 0 }, firstHeat = { value: 0 };      // …and the same for the fissure that comes before the amount, straight at whoever is watching
+  // the blast of the amount travels at the speed that brings it to whoever is watching on the next beat of the music
+  const WAVE = Math.abs(STAND - EYES.z) / (HIT_WAVE - reveal);
   const air = createAir();
   const noise = flameNoise(film);
   const sets = { charred: bake(film, CHARRED, { relief: 2.6 }), ash: bake(film, ASH, { relief: 1.9 }), rock: bake(film, ROCK, { relief: 2.2 }), planks: bake(film, PLANKS, { relief: 1.7 }) };
@@ -253,20 +283,102 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   const lit = (set, { glow = false, hooks = {}, ...rest } = {}) => surfaceMaterial(set, { air, ...rest, glow: glow ? { color: glow, uniform: ember, time: tau } : null,
     hooks: { ...hooks, uniforms: { ...lightUniforms, ...(hooks.uniforms || {}) }, fragmentPars: (glow ? "" : NOISE) + LIGHT_PARS + (hooks.fragmentPars || ""), emissive: LIGHT + (hooks.emissive || "") } });
 
+  // ------------------------------------------------------------------ what the flight runs past: the 5 000 and the 10 000, left where they stood
+  // The neon stands on the inside of the first long bend: the way swings round to face it squarely for the half second in
+  // which four claps fall, then passes its torn end. The gold lies off the far end of the bridge, beside the way, turned
+  // towards whoever comes off it.
+  const T_NEON = 16.45, T_GOLD = 43.6;
+  const relics = createRelics({ family, symbol, symbolFirst, air, light: { uniforms: lightUniforms, pars: LIGHT_PARS }, film, ground, sites: {
+    neon: { x: pathX(-ran(T_NEON) - 1.6) - 6.2, z: -ran(T_NEON) - 1.6, turn: 0.55 },
+    gold: { x: pathX(-ran(T_GOLD)) - 10.3, z: -ran(T_GOLD) + 2.3, turn: 0.42, way: pathX } } });
+  scene.add(relics.group);
+
+  // ------------------------------------------------------------------ the fissures the amount tears in the ground (their own dice: the forest grows as it did)
+  // Each is a line of [x, z, how far from the amount, how wide], round the amount's foot; +z is towards whoever is watching.
+  const FIS = 166, fissures = [], oncoming = [];        // (oncoming: the three that run straight at whoever is watching)
+  const WATCH = [-1.4, Math.abs(STAND - HERE.z)];        // a stride to the left of whoever is watching, seen from the amount: where the first fissure passes
+  // It breaks out, far ahead, on one downbeat and is at that spot on the next — the last before the amount. For that bar
+  // it is the thing to look at: a line of fire coming the length of the clearing.
+  const T_SPLIT = hitNear(53), SPLIT_FROM = hitNear(51), SPLIT_SPEED = WATCH[1] / (T_SPLIT - SPLIT_FROM);
+  { const rr = rng(613);
+    // (it jags as it goes; one that is making for something straightens as it nears it, passes it, and dies a few strides beyond)
+    const grow = (x, z, dir, length, wide, fine, aim = null) => { const pts = [[x, z, Math.hypot(x, z), wide]]; let a = dir, gone = 0;
+      while (gone < length) { const step = 2.2 + rr() * 1.6, left = aim ? Math.hypot(aim[0] - x, aim[1] - z) : 0, homing = !!aim && left > 2.5 && z < aim[1];
+        a += (rr() - 0.5) * 0.62 * (homing ? Math.min(1, left / 45) : aim ? 0.15 : 1) + ((homing ? Math.atan2(aim[0] - x, aim[1] - z) : dir) - a) * (homing ? 0.5 : 0.3);
+        x += Math.sin(a) * step; z += Math.cos(a) * step; gone += step;
+        if (Math.hypot(x, z) > FIS - 5) break;
+        pts.push([x, z, Math.hypot(x, z), aim ? Math.max(fine, wide * (gone < length - 6 ? Math.max(0.36, 1 - 0.74 * (gone / length)) : 0.36 * ((length - gone) / 6))) : Math.max(fine, wide * (1 - 0.86 * (gone / length)))]); }
+      return pts; };
+    for (const [dir, length] of [[0, 160], [0.21, 132], [-0.26, 136], [0.5, 118], [-0.58, 124], [0.86, 100], [-0.93, 108], [1.3, 92], [-1.4, 86], [1.95, 80], [-2.1, 84], [2.65, 70], [-2.8, 74]]) {
+      const main = grow(Math.sin(dir) * 3, Math.cos(dir) * 3, dir, length - 3, 2.5, 0.34, dir === 0 ? WATCH : null); fissures.push(main); if (oncoming.length < 3) oncoming.push(main);
+      // forks leave it part of the way out and run off to one side: thinner, and dying sooner
+      for (let k = 0; k < 2; k++) { const at = main[Math.floor(main.length * (0.2 + 0.25 * k + rr() * 0.2))], side = rr() < 0.5 ? -1 : 1; if (at) fissures.push(grow(at[0], at[1], dir + side * (0.38 + rr() * 0.4), 18 + rr() * 34, at[3] * 0.62, 0.22)); } } }
+  // red: the fissure; green: the light it throws on the ground either side of it; blue: the line of the first (fine enough to stand beside one)
+  const fissureMap = canvasTexture(2048, 2048, (ctx, w) => { const k = w / (FIS * 2), px = (v) => (v + FIS) * k;
+    const stroke = (to, colour, grown, more, lines = fissures) => { to.strokeStyle = colour; to.lineCap = to.lineJoin = "round"; for (const line of lines) for (let i = 1; i < line.length; i++) { to.lineWidth = Math.max(1, (line[i][3] * grown + more) * k); to.beginPath(); to.moveTo(px(line[i - 1][0]), px(line[i - 1][1])); to.lineTo(px(line[i][0]), px(line[i][1])); to.stroke(); } };
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, w); ctx.globalCompositeOperation = "lighten";
+    for (let j = 9; j >= 0; j--) stroke(ctx, `rgb(0,${Math.round(150 * Math.exp(-j * 0.36))},0)`, 1.3 + j * 0.7, j * 1.5);
+    // The fissure itself is soft-edged (the ground's shader cuts it where it is half way, roughens the cut, and reads how deep
+    // it is from how far in). It is drawn apart and laid in through a single blur: a blur on each stroke costs seconds.
+    const apart = document.createElement("canvas"); apart.width = apart.height = w; const sharp = apart.getContext("2d"); sharp.fillStyle = "#000"; sharp.fillRect(0, 0, w, w); sharp.globalCompositeOperation = "lighten";
+    stroke(sharp, "rgb(255,0,0)", 1.25, 0.3); stroke(sharp, "rgb(0,0,255)", 0, 0.36, [fissures[0]]);      // (blue: the line the first one will take, a hair wide)
+    ctx.filter = "blur(2.2px)"; ctx.drawImage(apart, 0, 0); ctx.filter = "none"; apart.width = apart.height = 0; });
+  fissureMap.flipY = false;
+
   lap("sky"); await breathe();
   // ------------------------------------------------------------------ the ground, and the lava in its gullies
   { const X0 = -176, X1 = 176, Z0 = 80, Z1 = STAND - 140, far = 2.6, nx = Math.round((X1 - X0) / far), nz = Math.round((Z0 - Z1) / far);
     const shape = (geometry) => { const p = geometry.getAttribute("position"), uv = geometry.getAttribute("uv");
       for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, ground(x, z)); uv.setXY(i, x / 7, z / 7); } geometry.computeVertexNormals(); return geometry; };
-    const terrainMaterial = lit(sets.ash, { glow: [2.4, 0.4, 0.03], hooks: {
+    const terrainMaterial = lit(sets.ash, { glow: [2.4, 0.4, 0.03], hooks: { uniforms: { uCrack: crack, uCrackHeat: crackHeat, uFirst: first, uFirstHeat: firstHeat, tFissures: { value: fissureMap }, ...relics.pool.uniforms }, fragmentPars: `uniform float uCrack, uCrackHeat, uFirst, uFirstHeat; uniform sampler2D tFissures; const float CLEFT = 2.3;` + relics.pool.pars,
+      surface: relics.pool.surface, normal: relics.pool.normal, final: relics.pool.final,
       // no two stretches of ground the same grey: broad stains of soot and pale ash, darker and wetter down by the lava; the way itself trodden pale
-      color: /* glsl */ `{ float stain = vnoise(vWorld.xz * .035) * .6 + vnoise(vWorld.xz * .11 + 7.) * .4; diffuseColor.rgb *= mix(.45, 1.25, stain) * mix(.5, 1., smoothstep(${LAVA.toFixed(1)}, ${(LAVA + 2.4).toFixed(1)}, vWorld.y)); }`,
+      color: /* glsl */ `{ float stain = vnoise(vWorld.xz * .035) * .6 + vnoise(vWorld.xz * .11 + 7.) * .4; diffuseColor.rgb *= mix(.45, 1.25, stain) * mix(.5, 1., smoothstep(${LAVA.toFixed(1)}, ${(LAVA + 2.4).toFixed(1)}, vWorld.y)); }` + relics.pool.color,
       emissive: /* glsl */ `{ // the banks glow where the lava is close under them
         totalEmissiveRadiance += vec3(1.8, .3, .02) * pow(smoothstep(${(LAVA + 0.9).toFixed(1)}, ${(LAVA + 0.05).toFixed(2)}, vWorld.y), 3.) * (.6 + .4 * sin(uTau * 1.7 + vWorld.x * .4));
         // the front of a blast: a line of fire that runs out over the ground and keeps its relief (from the amount, and later from the figure)
         float dS = distance(vWorld.xz, uStand.xz), front = smoothstep(7., 0., abs(dS - uRing)) * step(0., uRing) * smoothstep(400., 30., uRing);
         float dH = distance(vWorld.xz, uHere.xz), front2 = smoothstep(2.2, 0., abs(dH - uRing2)) * step(0., uRing2) * smoothstep(120., 6., uRing2);
-        totalEmissiveRadiance += (diffuseColor.rgb * 2.6 + .1) * vec3(2.4, .42, .04) * (front + front2 * 1.4) * (.35 + .65 * vnoise(vWorld.xz * .4 + uTau * 3.)); }` } });
+        totalEmissiveRadiance += (diffuseColor.rgb * 2.6 + .1) * vec3(2.4, .42, .04) * (front + front2 * 1.4) * (.35 + .65 * vnoise(vWorld.xz * .4 + uTau * 3.));
+        // the ground it tore out of splits: fissures run out from it, forking, white-hot where they have just opened and cooling to red behind
+        // (the map of the fissures is read with slopes worked out here, outside the test: a read that works out its own would make
+        // the card do all of what follows for every point of the ground, split or not)
+        vec2 fzAt = (vWorld.xz - uStand.xz) / ${(FIS * 2).toFixed(1)}, fzX = dFdx(fzAt), fzY = dFdy(fzAt);
+        if (max(uCrack, uFirst) > 0. && dS < max(uCrack, uFirst) + 36.) { vec2 rel = vWorld.xz - uStand.xz;
+          // (one fissure opens before the rest: the one that runs straight at whoever is watching. Within a few strides of its
+          // line the ground splits when that one comes; everywhere else, when the amount does)
+          float lead = smoothstep(9., 6., abs(rel.x)) * smoothstep(-4., 2., rel.y), front = mix(uCrack, uFirst, lead), heat = mix(uCrackHeat, uFirstHeat, lead);
+          // (its edge is not a line drawn on the ground: it is ground that has broken)
+          vec2 ragged = rel + (vec2(vnoise(rel * 1.7), vnoise(rel * 1.7 + 7.3)) - .5) * .55 + (vec2(vnoise(rel * 6.1), vnoise(rel * 6.1 + 3.1)) - .5) * .17;
+          vec3 fz = textureGrad(tFissures, ragged / ${(FIS * 2).toFixed(1)} + .5, fzX, fzY).rgb;
+          float byEye = smoothstep(52., 14., distance(cameraPosition, vWorld));
+          float open = smoothstep(.4, .52, fz.r), lip = smoothstep(.14, .42, fz.r) * (1. - open), lit = min(fz.g * 1.9, 1.);
+          // (from far off the ground beside it is crazed with fine cracks; close to, they would only be lines)
+          float craze = smoothstep(.022, .003, abs(vnoise(rel * .42 + 3.) - .5)) * smoothstep(.2, .7, lit) * (1. - open) * (1. - byEye);
+          float fresh = exp(-max(front - dS, 0.) * .03), reach = smoothstep(front + 1., front - 5., dS) * smoothstep(2., 8., dS);
+          vec3 inside = vec3(2.8, .46, .03) + vec3(4.4, 2.5, .85) * fresh;
+          // Near the eye a fissure has depth: it is a cleft, widest at the lip, with what runs in it at the bottom. The eye's
+          // line is followed down into it until it meets rock or the bottom — so the near wall hides part of the far one,
+          // the far one is seen lit from below, and from above the white of it is a narrow thing a long way down.
+          if (open > .01 && byEye > .01) { vec3 eyeward = normalize(cameraPosition - vWorld); vec2 slide = -eyeward.xz / max(eyeward.y, .16) * CLEFT; float sunk = 1.;
+            float was = 0., over = 1.;      // (how far down the line was at the last step, and how far above the rock)
+            for (int k = 1; k <= 22; k++) { float at = float(k) / 22.; float floorAt = smoothstep(.42, .9, textureLod(tFissures, (ragged + slide * at) / ${(FIS * 2).toFixed(1)} + .5, 0.).r);
+              if (at >= floorAt) { float under = at - floorAt; sunk = mix(was, at, over / max(over + under, 1e-4)); sunk = min(sunk, floorAt + under); break; }
+              was = at; over = floorAt - at; }
+            // rock, black where the air reaches it and red where the bottom lights it, in beds
+            float strata = .5 + .5 * vnoise(vec2(dot(rel, vec2(.7, .7)) * 1.6, sunk * 11.));
+            vec3 walls = vec3(1.5, .23, .016) * pow(sunk, 2.6) * (.4 + .6 * strata) + vec3(1.1, .26, .03) * smoothstep(.03, .0, abs(fract(sunk * 4. + strata * .7) - .5)) * sunk * sunk * .6;
+            vec3 bottom = vec3(3.3, 1.15, .17) * (.6 + .4 * sin(uTau * 6. + rel.y * 1.3 + vnoise(rel * .8) * 9.)) + vec3(1.6, 1.2, .5) * smoothstep(.6, .9, vnoise(rel * 1.3 + vec2(0., uTau * .9)));
+            inside = mix(inside, mix(walls, bottom, smoothstep(.8, .96, sunk)), byEye); }
+          float lives = reach * heat * (.74 + .26 * sin(uTau * 5. + dS * .3 + rel.x * .7));
+          // what it throws on the ground beside it is light, and falls on the ground as it is: ash, stones, footprints
+          totalEmissiveRadiance += (inside * open + (mix(vec3(1.7, .24, .016), diffuseColor.rgb * vec3(8., 1.4, .11) * lit, byEye) * lit * lit * (.5 + .5 * fresh) + vec3(2.2, .4, .03) * craze * .55) * (1. - open)) * lives;
+          // what is left of the ground at its lip is burnt black, with a hot edge where it broke
+          diffuseColor.rgb *= 1. - (open + lip * .92) * step(.001, reach); totalEmissiveRadiance += vec3(2.6, .7, .08) * smoothstep(.37, .41, fz.r) * (1. - open) * lives * mix(.8, .3, byEye);
+          // …and ahead of where the first one has opened, a hair of light runs on along the line it is going to take (seen from
+          // a way off: close to, the ground simply opens)
+          float ahead = smoothstep(front + 36., front + 3., dS) * step(front + 1., dS) * step(dS, 164.) * smoothstep(9., 26., distance(cameraPosition, vWorld));
+          totalEmissiveRadiance += vec3(3.4, 1., .12) * smoothstep(.1, .3, fz.b) * ahead * uFirstHeat * (.3 + .7 * step(.4, fract(uTau * 13. + dS * .11))); } }` + relics.pool.emissive } });
     // one sheet for the whole country, and a much finer one laid under the way itself: at a run the ground is a hand's breadth from the eyes
     const wide = new THREE.PlaneGeometry(X1 - X0, Z0 - Z1, nx, nz); wide.rotateX(-Math.PI / 2); wide.translate((X0 + X1) / 2, 0, (Z0 + Z1) / 2);
     const STRIP = 15, under = (x, z) => (z < 33 && z > -RUN - 35 ? 1 - smooth(STRIP - 2.6, STRIP - 1.2, Math.abs(x - pathX(z))) : 0);
@@ -304,7 +416,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     vec3 swayOf(vec3 foot, vec2 bend) {
       // the heat going up through the forest moves the tops; the blast throws every tree away from the amount and lets it whip back
       vec3 off = vec3(sin(uTau * 1.3 + bend.y * 6.28 + foot.x * .1) * .22, 0., cos(uTau * 1.1 + bend.y * 5. + foot.z * .13) * .18) * bend.x;
-      if (uShock >= 0.) { vec2 from = foot.xz - uStand.xz; float d = length(from), front = uShock * 105.;
+      if (uShock >= 0.) { vec2 from = foot.xz - uStand.xz; float d = length(from), front = uShock * ${WAVE.toFixed(2)};
         float push = exp(-pow((d - front) / 55., 2.)) * smoothstep(620., 80., front) + sin((d - front) * .045) * exp(-uShock * .85) * .22 * step(d, front);
         off.xz += normalize(from + 1e-4) * push * bend.x * 7.5; }
       return off; }`;
@@ -315,7 +427,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   const bark = lit(sets.charred, { glow: [2.6, 0.36, 0.02], hooks: { uniforms: { uShock: shock, uTau: tau, uStand: lightUniforms.uStand }, vertexPars: BEND_PARS, vertex: BEND } });
   const SLAB = 60, slabs = new Map(), fires = [], standing = [], trunks = [];
   const plant = (variant, x, y, z, size, turn, shade, lod, way) => { const key = `${Math.floor((70 - z) / SLAB)}|${lod}|${VARIANTS.indexOf(variant)}`;
-    if (!slabs.has(key)) slabs.set(key, { variant, lod, list: [] }); slabs.get(key).list.push([x, y, z, size, turn, shade]); standing.push([x, y, z, size, variant, turn, way]); };
+    if (!slabs.has(key)) slabs.set(key, { variant, lod, list: [] }); const gone = way > 1 && relics.cleared(x, z, 2); slabs.get(key).list.push([x, y, z, size, turn, shade, gone]); standing.push([x, y, z, size, variant, turn, way, gone]); };
   { const stride = 5.6, poles = VARIANTS.filter((v) => v.kind === "pole" || v.kind === "snag");
     // first, the trees that stand in the way: bare shafts the runner has to go round, a stride from the shoulder
     for (const [at, amount] of SWERVES) { const z = -ran(at), x = pathX(z) - Math.sign(amount) * 0.62, y = ground(x, z), variant = poles[Math.floor(r() * poles.length)], size = 0.9 + r() * 0.35; let best = 0, bestGap = -1;
@@ -344,7 +456,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     const matrix = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3(), colour = new THREE.Color();
     for (const slab of slabs.values()) {
       const mesh = new THREE.InstancedMesh(slab.variant.lods[slab.lod], bark, slab.list.length);
-      slab.list.forEach(([x, y, z, size, turn, shade], i) => { matrix.compose(v3.set(x, y, z), q.setFromEuler(e.set(0, turn, 0)), s3.set(size, size * (0.86 + ((i * 7) % 5) * 0.07), size)); mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, colour.setScalar(shade)); });
+      slab.list.forEach(([x, y, z, size, turn, shade, gone], i) => { matrix.compose(v3.set(x, y, z), q.setFromEuler(e.set(0, turn, 0)), gone ? s3.setScalar(0) : s3.set(size, size * (0.86 + ((i * 7) % 5) * 0.07), size)); mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, colour.setScalar(shade)); });
       mesh.customDepthMaterial = bark.userData.depthMaterial; mesh.castShadow = slab.lod < 2; mesh.receiveShadow = slab.lod < 2;
       mesh.userData.z = slab.list.reduce((a, b) => a + b[2], 0) / slab.list.length; slab.mesh = mesh; scene.add(mesh);
     }
@@ -352,7 +464,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     const bushes = [1, 2, 3].map((seed) => skinTree(growTree("bush", seed * 13, { height: 1.5 + seed * 0.35, girth: 0.05 + seed * 0.012 }), { detail: 0.5 })), lists = bushes.map(() => []);
     for (let z = 30; z > -RUN - 40; z -= 0.9) for (const side of [-1, 1]) { if (r() < 0.45) continue; const x = pathX(z) + side * (2.5 + Math.pow(r(), 1.6) * 13), y = ground(x, z); if (y < LAVA + 0.8 || river(x, z) > 0.02 || clearing(x, z) > 0.3) continue;
       if (samples.some((sample) => Math.abs(sample[2] - z) < 2 && Math.hypot(sample[0] - x, sample[2] - z) < 2)) continue; lists[Math.floor(r() * 3)].push([x, y - 0.1, z, 0.7 + r() * 0.9, r() * 6.28]); }
-    bushes.forEach((geometry, k) => { const mesh = new THREE.InstancedMesh(geometry, bark, lists[k].length); lists[k].forEach(([x, y, z, size, turn], i) => { matrix.compose(v3.set(x, y, z), q.setFromEuler(e.set(0, turn, 0)), s3.set(size, size, size)); mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, colour.setScalar(0.6 + ((i * 3) % 7) * 0.08)); });
+    bushes.forEach((geometry, k) => { const mesh = new THREE.InstancedMesh(geometry, bark, lists[k].length); lists[k].forEach(([x, y, z, size, turn], i) => { matrix.compose(v3.set(x, y, z), q.setFromEuler(e.set(0, turn, 0)), s3.setScalar(relics.cleared(x, z, 1) ? 0 : size)); mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, colour.setScalar(0.6 + ((i * 3) % 7) * 0.08)); });
       mesh.customDepthMaterial = bark.userData.depthMaterial; mesh.castShadow = true; mesh.frustumCulled = false; scene.add(mesh); scene.userData["bush" + k] = geometry; }); }
 
   lap("forest"); await breathe();
@@ -389,7 +501,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     for (let i = 0; i < 620; i++) { const z = 40 - r() * (40 + RUN + 110), side = r() < 0.5 ? -1 : 1, x = pathX(z) * (clearing(0, z) > 0.5 ? 0 : 1) + side * (1.9 + Math.pow(r(), 1.9) * 60), y = ground(x, z); if (y < LAVA + 0.3) continue;
       const big = 0.14 + Math.pow(r(), 2.4) * 1.3; if (nearWay(x, z, 1.5 + big * 1.6)) continue; rockList.push([x, y - 0.08, z, big, r() * 6.28, r() * 0.6]); }
     const rocks = new THREE.InstancedMesh(rockGeometry, rockMaterial, rockList.length);
-    rockList.forEach(([x, y, z, s, a, tilt], i) => { matrix.compose(v3.set(x, y, z), quat.setFromEuler(euler.set(tilt, a, tilt * 0.7)), s3.set(s * 1.25, s, s)); rocks.setMatrixAt(i, matrix); });
+    rockList.forEach(([x, y, z, s, a, tilt], i) => { matrix.compose(v3.set(x, y, z), quat.setFromEuler(euler.set(tilt, a, tilt * 0.7)), relics.cleared(x, z, s) ? s3.setScalar(0) : s3.set(s * 1.25, s, s)); rocks.setMatrixAt(i, matrix); });
     rocks.castShadow = rocks.receiveShadow = true; scene.add(rocks);
     const log = new THREE.CylinderGeometry(0.34, 0.42, 1, 12, 6); log.rotateZ(Math.PI / 2); { const uv = log.getAttribute("uv"); for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 1.4, uv.getY(i) * 1.7); }
     // the two that lie across the way itself: the one that is jumped early, and the one the thing behind does not see
@@ -398,7 +510,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     for (let i = 0; i < 170; i++) { const z = 30 - r() * (30 + RUN + 60), side = r() < 0.5 ? -1 : 1, x = pathX(z) * (clearing(0, z) > 0.5 ? 0 : 1) + side * (3.4 + r() * 44), y = ground(x, z); if (y < LAVA + 0.5 || river(x, z) > 0.02) continue;
       const length = 3 + r() * 9, a = r() * 6.28; if (nearWay(x, z, length / 2 + 1.6)) continue; logList.push([x, y + 0.26, z, length, a, 0.6 + r() * 0.9]); if (r() < 0.5) fires.push([x, y + 0.3, z, 1 + r() * 1.2, 0]); }
     const logs = new THREE.InstancedMesh(log, lit(sets.charred, { glow: [2.6, 0.36, 0.02] }), logList.length);
-    logList.forEach(([x, y, z, length, a, thick], i) => { matrix.compose(v3.set(x, y, z), quat.setFromEuler(euler.set(0, a, (r() - 0.5) * 0.12)), s3.set(length, thick, thick)); logs.setMatrixAt(i, matrix); });
+    logList.forEach(([x, y, z, length, a, thick], i) => { matrix.compose(v3.set(x, y, z), quat.setFromEuler(euler.set(0, a, (r() - 0.5) * 0.12)), i > 1 && relics.cleared(x, z, length / 2) ? s3.setScalar(0) : s3.set(length, thick, thick)); logs.setMatrixAt(i, matrix); });
     logs.castShadow = logs.receiveShadow = true; scene.add(logs); }
 
   // ------------------------------------------------------------------ Shopify boards: on posts and trunks, and lying where they fell — scorched, the fire still eating some
@@ -428,9 +540,9 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     for (let z = -6; z > -RUN + 14; z -= 13 + r() * 9) { if (span(z)) continue; const sideways = (r() < 0.5 ? -1 : 1) * (1.5 + r() * 2.4), x = pathX(z) + sideways, y = ground(x, z); if (y < LAVA + 0.8) continue; down.push([x, y, z, r() * 6.28, (r() - 0.5) * 0.5, r() < 0.4]); }
     const boards = new THREE.InstancedMesh(board, boardMaterial, upright.length + down.length), posts = new THREE.InstancedMesh(post, lit(sets.charred), upright.filter((b) => b[5]).length);
     let pi = 0;
-    upright.forEach(([x, y, z, yaw, lean, onPost], i) => { quat.setFromEuler(euler.set(lean * 0.4, yaw, lean)); if (onPost) { matrix.compose(v3.set(x, y - 0.3, z), quat, one); posts.setMatrixAt(pi++, matrix); }
-      matrix.compose(v3.set(0, 3.0, 0.1).applyQuaternion(quat).add(new THREE.Vector3(x, y - 0.3, z)), quat, s3.set(onPost ? 1 : 0.62, onPost ? 1 : 0.62, 1)); boards.setMatrixAt(i, matrix); if (onPost && i % 3 === 0) fires.push([x, y, z + 0.6, 1.1, 0]); });
-    down.forEach(([x, y, z, yaw, tilt, alight], i) => { quat.setFromEuler(euler.set(-Math.PI / 2 + 0.12 + tilt * 0.4, yaw, tilt * 0.3, "YXZ")); matrix.compose(v3.set(x, y + 0.1 + Math.abs(tilt) * 0.35, z), quat, s3.set(0.86, 0.86, 1)); boards.setMatrixAt(upright.length + i, matrix);
+    upright.forEach(([x, y, z, yaw, lean, onPost], i) => { quat.setFromEuler(euler.set(lean * 0.4, yaw, lean)); const off = onPost && relics.cleared(x, z, 1.4); if (onPost) { matrix.compose(v3.set(x, y - 0.3, z), quat, off ? s3.setScalar(0) : one); posts.setMatrixAt(pi++, matrix); }
+      matrix.compose(v3.set(0, 3.0, 0.1).applyQuaternion(quat).add(new THREE.Vector3(x, y - 0.3, z)), quat, off ? s3.setScalar(0) : s3.set(onPost ? 1 : 0.62, onPost ? 1 : 0.62, 1)); boards.setMatrixAt(i, matrix); if (onPost && i % 3 === 0) fires.push([x, y, z + 0.6, 1.1, 0]); });
+    down.forEach(([x, y, z, yaw, tilt, alight], i) => { quat.setFromEuler(euler.set(-Math.PI / 2 + 0.12 + tilt * 0.4, yaw, tilt * 0.3, "YXZ")); matrix.compose(v3.set(x, y + 0.1 + Math.abs(tilt) * 0.35, z), quat, relics.cleared(x, z, 1.2) ? s3.setScalar(0) : s3.set(0.86, 0.86, 1)); boards.setMatrixAt(upright.length + i, matrix);
       if (alight && !nearWay(x, z, 1.9)) fires.push([x, y + 0.1, z, 0.6 + r() * 0.5, 0]); });
     boards.castShadow = posts.castShadow = true; boards.receiveShadow = true; scene.add(boards, posts);
     scene.userData.boardMaterial = boardMaterial; }
@@ -452,7 +564,10 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   lap("rocks+boards+bridge"); await breathe();
   // ------------------------------------------------------------------ fire
   // on the trees: at the foot, up the trunk, out in the crown
-  for (const [x, y, z, size, variant, turn, way] of standing) {
+  let lit0 = fires.length, felled = false;          // (a tree that is not drawn still throws its dice; the fires it would have carried are put out)
+  const putOut = () => { if (felled) for (let i = lit0; i < fires.length; i++) fires[i][3] = 0; };
+  for (const [x, y, z, size, variant, turn, way, gone] of standing) {
+    putOut(); lit0 = fires.length; felled = gone;
     if (way > 120) { if (r() < 0.05) fires.push([x, y + 2, z, 7 + r() * 9, 0]); continue; }
     const roll = r(); if (roll > (way < 40 ? 0.4 : 0.2)) continue;
     fires.push([x + (r() - 0.5) * 1.2, y + 0.2, z + (r() - 0.5) * 1.2, (1.1 + r() * 1.5) * Math.min(size, 1.2), 0]);
@@ -461,14 +576,18 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
         fires.push([x + (at.x * c + at.z * s) * size, y + at.y * size, z + (-at.x * s + at.z * c) * size, (limb.level === 0 ? 2.6 : 2.0) * size, 0]); }
       if (roll < 0.07 && tips.length) for (let k = 0; k < 2; k++) { const at = tips[Math.floor(r() * tips.length)]; fires.push([x + (at.x * c + at.z * s) * size, y + at.y * size - 1.5, z + (-at.x * s + at.z * c) * size, 3.2 * size, 0]); } }
   }
+  putOut();
   // on the ground beside the way, and along the banks of the lava
   for (let i = 0; i < 360; i++) { const z = 30 - r() * (30 + RUN), x = pathX(z) + (r() < 0.5 ? -1 : 1) * (3.2 + r() * 34), y = ground(x, z); if (y < LAVA + 0.5 || river(x, z) > 0.02) continue; fires.push([x, y, z, 0.6 + r() * 1.5, 0]); }
   for (let i = 0; i < 460; i++) { const x = (r() - 0.5) * 330, z = 60 - r() * (60 - STAND + 100), y = ground(x, z); if (y > LAVA + 1 || y < LAVA - 0.2) continue; if (Math.abs(x - pathX(z)) < 2.4) continue; fires.push([x, y + 0.1, z, 1.2 + r() * 2.2, 0]); }
   // keep fire out of the lens: none within reach of the camera's way
   for (let i = fires.length - 1; i >= 0; i--) { const f = fires[i]; if (f[4] !== 0) continue; const keepOut = 1.5 + f[3] * 1.25; for (const sample of samples) if (Math.abs(sample[2] - f[2]) < keepOut && Math.hypot(sample[0] - f[0], sample[1] - f[1], sample[2] - f[2]) < keepOut) { fires.splice(i, 1); break; } }
+  // …and none on what the flight runs past, except the few that are its own (an even number: every second fire after these smokes, as it did)
+  for (const f of fires) if (f[4] === 0 && relics.cleared(f[0], f[2], 1.3)) f[3] = 0;
+  fires.push(...relics.fires);
   const forestFires = fires.length;
   // the light they throw on the ground and the trunks around them
-  for (const f of fires) { const u = ((f[0] - LM.x0) / LM.w) * LM.px, v = ((f[2] - LM.z0) / LM.d) * LM.pz, radius = (3 + f[3] * 4.2) * (LM.px / LM.w);
+  for (const f of fires) { if (!f[3]) continue; const u = ((f[0] - LM.x0) / LM.w) * LM.px, v = ((f[2] - LM.z0) / LM.d) * LM.pz, radius = (3 + f[3] * 4.2) * (LM.px / LM.w);
     const g = lightCtx.createRadialGradient(u, v, 0, u, v, radius), a = Math.min(0.9, 0.3 + f[3] * 0.12); g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(0.4, `rgba(255,255,255,${a * 0.34})`); g.addColorStop(1, "rgba(255,255,255,0)");
     lightCtx.fillStyle = g; lightCtx.fillRect(u - radius, v - radius, radius * 2, radius * 2); }
   lightMap.needsUpdate = true;
@@ -481,6 +600,22 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   const flames = createFlames(fires, { per: 8, seed: 5, noise, air }); scene.add(flames);
   const smoke = createSmoke(fires.filter((f, i) => (i < forestFires ? f[3] > 1.6 && i % 3 === 0 : f[4] !== 13 && i % 2 === 0)), { per: 3, seed: 9, noise, air, color: [0.03, 0.014, 0.011], lit: [1.1, 0.22, 0.03] }); scene.add(smoke);
   const treeFlames = createFlames(fallen.fires, { per: 10, seed: 15, noise, air }); fallen.pivot.add(treeFlames);
+  // fire stands in the fissures that face whoever is watching: lit band by band (9.5 m each) as the blast goes over them
+  const BAND = 9.5, fissureFires = [], firstFires = [], fromWatch = (x, z) => Math.hypot(x - WATCH[0], z - WATCH[1]), leads = (x, z) => Math.abs(x) < 7.5 && z > -3;
+  for (const line of fissures) { if (Math.abs(Math.atan2(line[0][0], line[0][1])) > 1.75) continue; let since = 0;
+    for (let i = 1; i < line.length; i++) { since += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]); if (since < 3.1 || line[i][2] < 13) continue; since = 0;
+      const [x, z, d, wide] = line[i], off = fromWatch(x, z); if (off < 7) continue;        // (none in the face of whoever is watching)
+      (leads(x, z) ? firstFires : fissureFires).push([x, ground(x, STAND + z) - 0.12, STAND + z, (0.32 + wide * 0.44) * (off < 20 ? 0.62 : 1), Math.min(15, Math.floor(d / BAND))]); } }
+  const fissureFlames = createFlames(fissureFires, { per: 6, seed: 47, noise, air, tall: 2.3 }), firstFlames = createFlames(firstFires, { per: 6, seed: 49, noise, air, tall: 2.3 }); scene.add(fissureFlames, firstFlames);
+  // …and where a split is running it throws up what it breaks: a fuse of sparks down each of the three that come straight on
+  // (the first of them before the amount, the other two with it), the last and largest where the first one reaches the feet
+  const fuse = (() => { const shells = [], rr = rng(151);
+    oncoming.forEach((line, n) => { const when = (d) => (n === 0 ? SPLIT_FROM + (d + 3) / SPLIT_SPEED : reveal + (d + 3) / (WAVE * 0.97)); let since = 9;
+      for (let i = 1; i < line.length; i++) { since += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]); const [x, z, d] = line[i]; if (since < 7.5 || d < 16 || fromWatch(x, z) < 4) continue; since = rr() * 2;
+        shells.push({ t: when(d), x, y: ground(x, STAND + z) + 0.15, z: STAND + z, color: [1, 0.44 + rr() * 0.14, 0.09], power: 4.2 + rr() * 3, sparks: 26, rise: 0 }); } });
+    for (let k = 0; k < 3; k++) shells.push({ t: SPLIT_FROM + (WATCH[1] + k * 2.2) / SPLIT_SPEED, x: HERE.x + WATCH[0] - 0.1 * k, y: HERE.y + 0.12, z: HERE.z - 3.2 + k * 2.3, color: [1, 0.5, 0.11], power: 6 + k, sparks: 64, rise: 0 });
+    return createFireworks(shells, { gravity: 9.4, size: 0.02, seed: 77, embers: true }); })();
+  scene.add(fuse);
   const embers = createEmbers({ count: 6500, box: [70, 34, 70], seed: 3, air, size: 0.04 }); scene.add(embers);
 
   lap("fire"); await breathe();
@@ -534,7 +669,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
 
   timing.bodies = Math.round(performance.now() - sculpting); lap("creature+runner"); await breathe();
   // ------------------------------------------------------------------ sparks thrown at the hits of the music
-  const accents = beatGrid(DROP, BAR, DROP, 51.2), beats = beatGrid(FIRST_BEAT, BEAT, 0, total);
+  const accents = Array.from({ length: beatGrid(DROP, BAR, DROP, 51.2).length }, (_, k) => beatAt(4 * k));
   const shells = []; { const v = new THREE.Vector3();
     accents.forEach((t, i) => { if (i === 0 || Math.abs(t - 38.9) < 2.4) return; eyesAt(t + 2.3, v); const side = i % 2 ? 1 : -1; shells.push({ t, x: v.x + side * (10 + r() * 7), y: v.y + 2 + r() * 6, z: v.z - 6, color: [1, 0.36, 0.05], power: 8 + r() * 4, sparks: 80, rise: 0 }); });
     // where its crown comes down, away to the left of the way: the cinders it throws up
@@ -544,7 +679,9 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   // cinders thrown out of the ground where it tears open, behind and beside the amount (never a burst across its face)
   const erupt = planShells({ from: reveal + 0.05, to: reveal + 0.5, count: 9, area: { x: 0, y: NUM_GROUND + 8, z: STAND - 26, w: NUM_W * 1.25, h: 10, d: 12, rise: 0 }, colors: [[1, 0.3, 0.03], [1, 0.14, 0.01], [1, 0.46, 0.08]], seed: 54, power: 80, sparks: 170 });
   const again = planShells({ from: BREAK[1], to: BREAK[1] + 0.25, count: 8, area: { x: 0, y: NUM_Y + SIZE * 0.4, z: STAND - 24, w: NUM_W * 1.3, h: SIZE * 0.5, d: 12, rise: 0 }, colors: [[1, 0.34, 0.04], [1, 0.18, 0.02], [1, 0.55, 0.12]], seed: 62, power: 80, sparks: 170 });
-  const sparks = createFireworks([...erupt.shells, ...again.shells], { gravity: 9, size: 0.42, seed: 5, embers: true }); scene.add(sparks);
+  // (and before either, where the first fissure breaks out: the first sign that something is under that ground)
+  const omen = [0, 1].map((k) => ({ t: SPLIT_FROM + k * 0.05, x: (k - 0.5) * 5, y: NUM_GROUND + 1.2, z: STAND + 3, color: [1, 0.36 + k * 0.1, 0.05], power: 30 + k * 8, sparks: 110, rise: 0 }));
+  const sparks = createFireworks([...erupt.shells, ...again.shells, ...omen], { gravity: 9, size: 0.42, seed: 5, embers: true }); scene.add(sparks);
   const sparksNear = createFireworks(shells, { gravity: 6, size: 0.03, seed: 8, embers: true }); scene.add(sparksNear);     // those thrown close to the camera are fine as dust
   // what the figure throws off when the beat comes back
   const burst = createFireworks(Array.from({ length: 4 }, (_, k) => ({ t: BREAK[1] + k * 0.04, x: HERE.x, y: HERE.y + 1.6 + k * 0.5, z: HERE.z, color: [1, 0.42 + r() * 0.2, 0.08], power: 5 + r() * 4, sparks: 130, rise: 0 })), { gravity: 1.6, size: 0.03, seed: 71, embers: true }); scene.add(burst);
@@ -556,7 +693,10 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   const fallAxis = fallen.axis;
   const numberAt = new THREE.Vector3(0, NUM_Y, STAND), upTo = Math.atan2(NUM_Y + SIZE * 0.08 - EYES.y, Math.abs(STAND - EYES.z));       // how far the head has to go back to take the amount in
   const headEuler = new THREE.Euler(0, 0, 0, "YXZ");
-  let ended = false;
+  let ended = false, reached = 0;
+  const here = new THREE.Vector3(), foot = new THREE.Vector3(0, NUM_GROUND + SIZE * 0.25, STAND);
+  /** Where a point of the world is in the picture: [x, y] from the bottom left, 0–1 (the camera must be placed first). */
+  const onScreen = (v) => { here.copy(v).project(camera); return [here.x * 0.5 + 0.5, here.y * 0.5 + 0.5]; };
 
   /** Where the head is turned at `t`: [to the left, up, tilt], on top of the direction of travel. */
   const gBeast = new THREE.Vector3(), gEyes = new THREE.Vector3();
@@ -578,6 +718,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
     pitch -= 0.2 * gate(t, LOG_A - 0.5, LOG_A + 0.1, 0.25, 0.2) + 0.2 * gate(t, LOG_B - 0.5, LOG_B + 0.1, 0.25, 0.2);                       // an eye on what is about to be jumped
     pitch -= 0.86 * gate(t, 37.45, 38.12, 0.17, 0.2);                                                                                       // down between the planks
     pitch -= 0.4 * gate(t, 46.56, 47.0, 0.1, 0.25) + 0.84 * gate(t, 52.25, 53.86, 0.6, 0.55);                                               // a stumble; bent over at the end
+    yaw += 0.17 * gate(t, 52.55, 53.75, 0.35, 0.4);                                                                                         // …where, a stride to the left, the ground is opening
     // under a limb; side to side as the way opens
     pitch -= 0.1 * gate(t, 14.8, 15.5, 0.2, 0.25); yaw += 0.2 * gate(t, 33.0, 33.5, 0.2, 0.2) - 0.22 * gate(t, 41.2, 41.7, 0.2, 0.2) + 0.12 * gate(t, 50.6, 51.4, 0.3, 0.3);
     return [yaw, pitch, roll];
@@ -586,46 +727,73 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
   return {
     warm: [[scene, camera], [page.flat, camera]],
     debug: { clearance: fallen.clearance, trees: standing.length, fires: fires.length, samples, meshes: slabs.size, run: RUN, span: SPAN, leap: T_LEAP, timing: JSON.stringify(timing),
+      /** For checks: where the eyes are at `t`, which way the run is heading and how far it has gone; the middle of the way and the ground at a depth. */
+      where(t) { const v = eyesAt(t, new THREE.Vector3()); return { eyes: [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)], heading: +heading(t).toFixed(3), run: +ran(t).toFixed(2), way: +pathX(v.z).toFixed(2), side: +lateral(t).toFixed(2) }; },
       /** For checks: how wide the nameplate is on screen at `t`, in pixels of a picture `height` tall, and how far off. */
       plate(t, height = 1080) { const out = forestAt(t); camera.updateMatrixWorld(); creature.pendantAt(plate); const d = plate.distanceTo(camera.position), px = (creature.plate.width / d) * (height / (2 * Math.tan((camera.fov * Math.PI) / 360)));
         const p = plate.clone().project(camera); return { px: Math.round(px), distance: +d.toFixed(2), x: +p.x.toFixed(2), y: +p.y.toFixed(2), inFront: p.z < 1, look: !!out }; } },
+    /** Draw, out of sight, the moments at which something new enters the picture: nothing is left to be set up while the music plays. */
+    async rehearse(film) { for (const t of [13.4, 15.3, 31.3, 38.9, 42.6, 49.1, reveal + 0.5, THIRD + 0.3, 60.6, BREAK[1] + 0.4, YANK + 0.6]) { const out = forestAt(t, film); await film.compile(out.scene, out.camera); await breathe(); } },
     /** The timeline is about to start: take the page as it is at this moment. */
-    begin() { if (host && !burn) burn = createBurn(host, { span: BURN, each: 2.4 }); },
+    begin() { if (host && !burn) { clearAfterglow(host); burn = createBurn(host, { span: BURN, each: 2.4 }); } },
     frame(t, film) {
       const after = t - reveal, shown = after >= 0;
-      film.revealed = shown;
+      film.revealed = shown; reached = t;
+      const music = musicAt(t), out = !!host && TUNE.finale > 0.5 && t >= EXIT;      // out: thrown back out of the globe, and the page returns
       // -- the page: sparks land on the panels and they burn away, then the globe catches, then a wall of fire fills the frame until the beat drops
       let rects = [];
       if (host && !ended) {
-        rects = burn ? burn.apply(t) : [];
-        const lit = t < DROP + 0.4;
-        host.globe?.look({ fire: lit ? smooth(GLOBE_FROM, GLOBE_TO, t) : 0 });
-        host.globe?.dolly(lit ? 1 + easeIn(seg(t, DIVE_FROM, DROP), 2.6) * 8.5 : 1);
+        if (out) {
+          // …and at the very end the fire runs backwards over it: the last panel to go is the first one back
+          rects = burn ? burn.apply(BURN * (1 - smooth(EXIT + 0.16, total - 0.07, t))) : [];
+          host.globe?.look({ fire: 1 - smooth(EXIT + 0.12, total - 0.1, t) });
+          host.globe?.dolly(1 + 8.5 * (1 - easeOut(seg(t, EXIT - 0.02, EXIT + 0.66), 3)));
+        } else {
+          rects = burn ? burn.apply(t) : [];
+          const lit = t < DROP + 0.4, low = Math.min(1, music.swell);
+          // (the fire on the globe breathes with the low hits, and the dive into it lurches on each of them)
+          host.globe?.look({ fire: lit ? smooth(GLOBE_FROM, GLOBE_TO, t) * (1 - 0.2 * TUNE.world * (1 - low)) : 0 });
+          host.globe?.dolly(lit ? (1 + easeIn(seg(t, DIVE_FROM, DROP), 2.6) * 8.5) * (1 + 0.04 * TUNE.punch * music.push * smooth(DIVE_FROM - 2, DIVE_FROM + 0.5, t)) : 1);
+        }
+      }
+      if (out) {
+        // the fire it came in by, once more, as light over the page; then only what is still alight on the panels as they come back
+        if (t < EXIT + 0.2) return { scene: null, camera, look: { opacity: 1 - 0.8 * seg(t, EXIT, EXIT + 0.2), overlay: 1, fade: [1, 0.42, 0.07, 1], grain: 0, vignette: 0 } };
+        page.set(rects, t, film, 1 - 0.65 * smooth(EXIT + 0.3, total, t), 0.5);
+        return { flat: page.flat };
       }
       if (host && t < GLARE_FROM) {
         if (t > BURN + 2.4) return { scene: null, camera, look: { opacity: 0, overlay: 1 } };
-        page.set(rects, t, film, smooth(0.2, 1.4, t) * (1 - smooth(BURN + 0.2, BURN + 2.2, t)));
+        page.set(rects, t, film, smooth(0.2, 1.4, t) * (1 - smooth(BURN + 0.2, BURN + 2.2, t)), Math.min(1, music.swell) * TUNE.world);
         return { flat: page.flat };
       }
       return forestAt(t, film);
     },
-    /** Put the page back exactly as it was: panels, globe colours and framing. */
-    end() { ended = true; burn?.restore(); primed?.release(); host?.globe?.look({}); host?.globe?.dolly(1); },
-    dispose() { burn?.restore(); primed?.release(); disposeTree(scene); disposeTree(page.flat); for (const s of Object.values(sets)) s.dispose(); noise.userData.dispose?.(); lightMap.dispose(); coin.dispose(); scene.environment?.dispose(); envGold.dispose();
-      creature.dispose(); runner.dispose(); bridge.dispose(); for (const v of VARIANTS) for (const g of v.lods) g.dispose(); },
+    /** Put the page back exactly as it was: panels, globe colours and framing. (After a whole sequence it goes on smouldering for a moment, over the page and not in it.) */
+    end() { const whole = !ended && reached > total - 0.6; ended = true; burn?.restore(); primed?.release(); host?.globe?.look({}); host?.globe?.dolly(1);
+      if (whole && host && TUNE.finale > 0.5) createAfterglow(host); },
+    dispose() { burn?.restore(); primed?.release(); disposeTree(scene); disposeTree(page.flat); for (const s of Object.values(sets)) s.dispose(); noise.userData.dispose?.(); lightMap.dispose(); fissureMap.dispose(); coin.dispose(); scene.environment?.dispose(); envGold.dispose();
+      creature.dispose(); runner.dispose(); bridge.dispose(); relics.dispose(); for (const v of VARIANTS) for (const g of v.lods) g.dispose(); },
   };
   /** The forest at `t` (no page work): what `frame` returns once the fire has taken the screen. */
   function forestAt(t, film = { size: [1920, 1080], aspect: 16 / 9 }) {
+      const music = musicAt(t);
       // (in the long break the world's own clock — fire, smoke, embers — all but stops, and starts again with the beat)
       const after = t - reveal, shown = after >= 0, third = t > THIRD, T = t - 0.72 * clamp(t - BREAK[0], 0, BREAK[1] - BREAK[0]);
-      const leave = smooth(total - 1.4, total - 0.1, t);
+      const yanked = TUNE.finale > 0.5 && t >= YANK, pull = yanked ? seg(t, YANK, EXIT) : 0, rush = pull * pull;
+      const leave = TUNE.finale > 0.5 ? (host ? 0 : smooth(EXIT, total - 0.1, t)) : smooth(total - 1.4, total - 0.1, t);
       // -- the clocks of the shaders
       tau.value = T;
-      const accent = beatPulse(accents, t, 4.2), beat = beatPulse(beats, t, 7);
-      // the fires of the forest surge on every accent and are drawn down, beat by beat, before the amount
+      // what the music does to the picture: all of it in the flight, less once the amount stands, least from outside; and in the
+      // break, where the drums are gone, next to nothing — so that the beat that returns is felt
+      const calm = 1 - 0.85 * gate(t, BREAK[0], BREAK[1], 0.3, 0.02), grip = (t < HIT_DROP ? 0 : third ? 0.55 : shown ? 0.7 : 1) * calm * (1 - pull);
+      const accent = Math.min(1, music.pump) * calm, beat = Math.min(1, music.swell) * calm;
+      // the blast of the amount reaches whoever is watching on the next beat, and goes through
+      const slam = t >= HIT_WAVE ? Math.exp(-(t - HIT_WAVE) * 5.5) : 0;
+      // the fires of the forest swell on every low hit and are drawn down, beat by beat, before the amount
       const down = t < 51.9 ? 1 : shown ? 1 : [0.62, 0.36, 0.15, 0.05][Math.min(3, Math.floor((t - 51.9) / BEAT))] * (1 - 0.35 * seg((t - 51.9) % BEAT, 0, BEAT));
-      const level = shown ? lerp(0.07, 1.2, smooth(0.15, 2.2, after)) : down * (1 + accent * 0.3);
-      groups[0] = smokeGroups[0] = level; skyUniforms.uFire.value = Math.max(0.12, level); fireLight.value = level; ember.value = Math.max(0.25, level) * (1 + beat * 0.25);
+      const level = (shown ? lerp(0.07, 1.2, smooth(0.15, 2.2, after)) : down) * (1 + beat * (shown ? 0.16 : 0.42) * TUNE.world);
+      groups[0] = smokeGroups[0] = level; skyUniforms.uFire.value = Math.max(0.12, level); fireLight.value = level; ember.value = Math.max(0.25, level) * (1 + beat * 0.45 * TUNE.world);
       const returned = t >= BREAK[1] ? Math.exp(-(t - BREAK[1]) * 1.3) : 0;
       groups[1] = smokeGroups[1] = shown ? 0.12 + 0.95 * (1 - Math.exp(-Math.max(0, after - 0.25) * 1.5)) + returned * 0.9 : 0;
       for (let k = 0; k < 10; k++) { const lit = t - (reveal + BEAT * (k + 1)); groups[2 + k] = smokeGroups[2 + k] = lit >= 0 ? 0.7 + 0.9 * Math.exp(-lit * 1.6) + returned * 1.2 + beat * 0.12 : 0; }
@@ -640,7 +808,16 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
       aureole.visible = third; aureole.position.set(HERE.x, HERE.y + 1.72 + up, HERE.z - 0.35); aureole.quaternion.copy(camera.quaternion);
       aureole.userData.uniforms.uPower.value = (0.1 * caught + gone * (0.45 + 0.5 * Math.exp(-(t - BREAK[1]) * 1.6))) * (1 - leave); aureole.userData.uniforms.uTime.value = t;
       blast.value = shown ? Math.exp(-after * 3) * 0.3 + 0.1 * smooth(0, 1.5, after) + returned * 0.3 : 0;
-      ring.value = shown ? after * 105 : -1; shock.value = shown ? after : -1; ring2.value = gone ? (t - BREAK[1]) * 34 : -1;
+      ring.value = shown ? after * WAVE : -1; shock.value = shown ? after : -1; ring2.value = gone ? (t - BREAK[1]) * 34 : -1;
+      // the ground it tore out of splits open ahead of it, fast and then slower; the splits run hot with the lows and cool as the minutes would
+      crack.value = shown && TUNE.wave > 0 ? Math.min(162, after * WAVE * 0.97) : 0; crackHeat.value = shown ? smooth(0, 0.3, after) * (0.75 + 0.55 * beat) * (1 - 0.45 * smooth(3.5, 9, after)) * (1 - 0.6 * (1 - calm)) : 0;
+      // the first fissure breaks out on one downbeat and is at the feet on the next; when the amount comes it flares again
+      first.value = TUNE.wave > 0 ? clamp((t - SPLIT_FROM) * SPLIT_SPEED, 0, 162) : 0;
+      firstHeat.value = first.value > 0 ? smooth(SPLIT_FROM, SPLIT_FROM + 0.3, t) * (0.8 + 0.5 * beat) * (1 - 0.45 * smooth(reveal + 3.5, reveal + 9, t)) * (1 - 0.6 * (1 - calm)) + (shown ? 0.5 * Math.exp(-after * 1.5) : 0) : 0;
+      { const fu = fissureFlames.userData.uniforms, lu = firstFlames.userData.uniforms; fu.uTime.value = lu.uTime.value = T;       // each band flares as the split reaches it, then burns at the heat of the split
+        for (let b = 0; b < 16; b++) { const since = after - (b * BAND + 4) / (WAVE * 0.97), sooner = t - SPLIT_FROM - (b * BAND + 4) / SPLIT_SPEED;
+          fu.uGroups.value[b] = crack.value > 0 && since > 0 ? smooth(0, 0.12, since) * (crackHeat.value * 0.95 + 1.1 * Math.exp(-since * 2.6)) : 0;
+          lu.uGroups.value[b] = first.value > 0 && sooner > 0 ? smooth(0, 0.12, sooner) * (firstHeat.value * 0.95 + 1.1 * Math.exp(-sooner * 2.6)) : 0; } }
       lightUniforms.uLavaAt.value.w = Math.max(0.2, level);
       // -- the tree: it leans, lets go, and lands on the hit; then it settles
       { const fallT = t - (TREE_HIT - 1.55), u = clamp(fallT / 1.55);
@@ -666,7 +843,7 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
             sprawl: down2 ? smooth(0, 0.24, fell) : 0, roll: down2 ? 1.45 * smooth(0.26, 1.0, fell) : 0, kick: down2 ? fell * 7 * Math.exp(-fell * 0.5) + 1.3 : 0 });
           // lit from below on the bridge; its edges catch whatever burns near it
           const afar = smooth(5, 14, cam.distanceTo(beast)); creature.seenFrom(cam.distanceTo(beast));
-          creature.uniforms.uFurTime.value = t; creature.uniforms.uUnder.value = itOn * 0.16 * Math.max(0.3, level); creature.uniforms.uRim.value = (1.1 + 1.5 * afar + 0.4 * accent) * Math.max(0.4, level);
+          creature.uniforms.uFurTime.value = t; creature.uniforms.uUnder.value = itOn * 0.16 * Math.max(0.3, level); creature.uniforms.uRim.value = (1.1 + 1.5 * afar + 0.5 * beat * TUNE.world) * Math.max(0.4, level);
           creature.gold.envMapIntensity = (0.5 + 0.4 * near) * Math.max(0.4, level); creature.gold.emissiveIntensity = 0.14 + 0.16 * near;
           creature.word.material.envMapIntensity = (0.7 + 1.1 * near) * Math.max(0.4, level);
           creature.word.uniforms.uTime.value = t; creature.word.uniforms.uSweep.value = lerp(-1.4, 1.4, seg(t, 38.75, 39.4)); creature.word.uniforms.uPower.value = near * 0.28 * Math.sin(Math.PI * seg(t, 38.75, 39.4));
@@ -702,65 +879,97 @@ export async function create({ milestone, symbol, symbolFirst, family, score, ho
         debris.instanceMatrix.needsUpdate = true; }
       // -- the camera: in the eyes; then out of them
       eyesAt(t, cam); cameraAt(t, at);
+      const bent = gate(t, 52.25, 53.86, 0.6, 0.55), rip = TUNE.wave > 0 && t >= T_SPLIT ? Math.exp(-(t - T_SPLIT) * 6) : 0;      // bent over, out of breath — when the ground opens at the feet
       const hand = handheld(t, 2), hit = Math.max(0, t - TREE_HIT), thud = t >= TREE_HIT ? Math.exp(-hit * 5) : 0, kick = shown ? Math.exp(-after * 4) : 0, back = t >= BREAK[1] ? Math.exp(-(t - BREAK[1]) * 5) : 0;
+      // what a low hit does to the camera itself: knocked down and up again, tipped to one side, rattled
+      const jar = grip * TUNE.shake, knock = music.drop * jar, tip = music.roll * jar * 0.014, rattle = [music.jolt[0] * jar, music.jolt[1] * jar], blown = slam * TUNE.shake;
       const dTurn = (gaze(t + 0.03, ahead)[0] - gaze(t - 0.03, ahead)[0]) / 0.06, dSide = (lateral(t + 0.05) - lateral(t - 0.05)) / 0.1;
       const landed = Math.max(t > LOG_A + 0.14 ? Math.exp(-(t - LOG_A - 0.14) * 8) : 0, t > VAULT + 0.33 ? Math.exp(-(t - VAULT - 0.33) * 8) : 0, t > LOG_B + 0.16 ? Math.exp(-(t - LOG_B - 0.16) * 8) : 0);
       if (!third) {
-        const shake = 0.012 + accent * 0.02 + thud * 0.28 + kick * 0.5 + landed * 0.05, pant = panting * Math.sin(breath * Math.PI * 2);
+        const shake = 0.012 + thud * 0.28 + kick * 0.5 + landed * 0.05 + blown * 0.3 + rip * 0.16 * TUNE.shake, pant = panting * Math.sin(breath * Math.PI * 2);
         // the eyes: carried by the stride, jolted by every foot that lands, lifted by every breath
-        camera.position.set(cam.x + Math.cos(ahead) * sway + hand[0] * shake + Math.sin(t * 61) * kick * 0.25, cam.y + bob - strike * 0.012 + hand[1] * shake * 0.7 + pant * 0.016 + Math.abs(Math.cos(t * 77)) * kick * 0.2, cam.z - Math.sin(ahead) * sway);
+        camera.position.set(cam.x + Math.cos(ahead) * sway + hand[0] * shake + Math.sin(t * 61) * kick * 0.25 + rattle[0] * 0.016 + Math.sin(t * 67) * blown * 0.16,
+          cam.y + bob - strike * 0.012 + hand[1] * shake * 0.7 + pant * 0.016 + Math.abs(Math.cos(t * 77)) * kick * 0.2 - knock * 0.03 + rattle[1] * 0.012 + Math.cos(t * 79) * blown * 0.12, cam.z - Math.sin(ahead) * sway);
         const upward = smooth(reveal + 0.05, reveal + 1.25, t) * upTo * (1 + 0.04 * Math.sin((t - reveal) * 0.9));
-        camera.rotation.set(tilt + upward + moving * (0.011 * Math.sin(stride * Math.PI * 2 + 2) - 0.016 * strike) + pant * 0.014 + hand[1] * 0.004 + Math.sin(t * 47) * thud * 0.02 - landed * 0.05,
-          ahead + turn + moving * 0.008 * Math.sin(stride * Math.PI + 1) + hand[0] * 0.004 + Math.sin(t * 53) * kick * 0.02,
-          lean + moving * 0.015 * Math.sin(stride * Math.PI + 0.4) - clamp(dSide * 0.022, -0.09, 0.09) + clamp(dTurn * 0.012, -0.1, 0.1) + hand[2] * 0.006 + Math.sin(t * 41) * kick * 0.03, "YXZ");
+        camera.rotation.set(tilt + upward + moving * (0.011 * Math.sin(stride * Math.PI * 2 + 2) - 0.016 * strike) + pant * 0.014 + hand[1] * 0.004 + Math.sin(t * 47) * thud * 0.02 - landed * 0.05 - knock * 0.012 + Math.sin(t * 43) * blown * 0.03,
+          ahead + turn + moving * 0.008 * Math.sin(stride * Math.PI + 1) + hand[0] * 0.004 + Math.sin(t * 53) * kick * 0.02 + Math.sin(t * 59) * blown * 0.018,
+          lean + moving * 0.015 * Math.sin(stride * Math.PI + 0.4) - clamp(dSide * 0.022, -0.09, 0.09) + clamp(dTurn * 0.012, -0.1, 0.1) + hand[2] * 0.006 + Math.sin(t * 41) * kick * 0.03 + tip + Math.sin(t * 37) * blown * 0.03, "YXZ");
         look.copy(shown ? numberAt : beast);
       } else {
         const shake = back * 0.25 + 0.008;
-        camera.position.set(at.x + hand[0] * shake, at.y + hand[1] * shake * 0.6, at.z);
+        if (yanked) yankAt(t, at);            // thrown back out the way it came
+        camera.position.set(at.x + hand[0] * shake + rattle[0] * 0.012 + Math.sin(t * 83) * rush * 0.06 * TUNE.shake, at.y + hand[1] * shake * 0.6 - knock * 0.02 + rattle[1] * 0.01 + Math.cos(t * 71) * rush * 0.05 * TUNE.shake, at.z);
         // it keeps both in the picture: the figure whole, a little to one side, and the amount standing over it
         const dx = HERE.x - at.x, dz = HERE.z - at.z, toFigure = Math.atan2(-dx, -dz);
         look.set(HERE.x, HERE.y + 1.2 + up, HERE.z);
         // out of the eyes without a cut: the direction the head had, turning to the new one over the first second and a half
         tmpQ.setFromEuler(headEuler.set(upTo, 0, 0, "YXZ"));
-        camera.quaternion.setFromEuler(headEuler.set(lerp(0.2, 0.3, smooth(62.2, 64.6, t)), toFigure * 0.3, hand[2] * 0.004 + Math.sin(t * 53) * back * 0.02, "YXZ"));
+        // (thrown back, it keeps its eyes on the fire it is leaving, and rolls as it goes)
+        const aim = smooth(0, 0.3, pull), high = Math.atan2(HERE.y + 3 + up * 0.5 - at.y, Math.hypot(dx, dz));
+        camera.quaternion.setFromEuler(headEuler.set(lerp(lerp(0.2, 0.3, smooth(62.2, 64.6, t)), high, aim) - knock * 0.008, toFigure * lerp(0.3, 1, aim),
+          hand[2] * 0.004 + Math.sin(t * 53) * back * 0.02 + tip * 0.7 + (Math.sin(t * 6.1) * 0.06 + Math.sin(t * 47) * 0.012) * rush * TUNE.shake, "YXZ"));
         camera.quaternion.slerpQuaternions(tmpQ, camera.quaternion, smooth(THIRD, THIRD + 1.5, t));
       }
       const fit = (2 * Math.atan(Math.tan(0.84) / Math.max(1, film.aspect)) * 180) / Math.PI;       // wide enough to hold the whole amount whatever the shape of the screen
       const turning = clamp(Math.abs(dTurn) * 0.9, 0, 5);
-      camera.fov = third ? Math.max(62, fit * 1.03) + back * 3
-        : shown ? lerp(74, Math.max(60, fit), easeOut(seg(after, 0, 0.8), 3))
-        : 66 + 6 * Math.exp(-(t - DROP) * 2) + accent * 1.2 + 3.5 * smooth(6.6, 7.8, velocity(tt)) - 5 * gate(t, 52.2, 53.9, 0.6, 0.3) + turning;
-      camera.updateProjectionMatrix();
+      // (the lens closes a little on every low hit and opens again; it is blown wide when the blast goes through, and wider still on the way out)
+      camera.fov = (third ? Math.max(62, fit * 1.03) + back * 3 + 34 * rush + 5 * easeOut(seg(pull, 0, 0.16), 2) * (1 - pull)
+        : shown ? lerp(74, Math.max(60, fit), easeOut(seg(after, 0, 0.8), 3)) + blown * 4
+        : 66 + 6 * Math.exp(-(t - DROP) * 2) + 3.5 * smooth(6.6, 7.8, velocity(tt)) - 5 * gate(t, 52.2, 53.9, 0.6, 0.3) + turning) - music.wide * 2.6 * grip * TUNE.punch;
+      camera.updateProjectionMatrix(); camera.updateMatrixWorld();
       // -- light and air
       camera.getWorldDirection(at); focus.copy(camera.position).addScaledVector(at, 34); sun.aim(focus, TOWARDS);
       sun.light.intensity = 1.7 * Math.max(0.1, level) + blast.value * 3; hemi.intensity = 0.3 * Math.max(0.25, level);
       scene.environmentIntensity = 0.45 * Math.max(0.2, level) + blast.value * 0.5;
       air.set({ color: [0.075 * Math.max(0.12, level) + blast.value * 0.08, 0.011 * Math.max(0.12, level) + blast.value * 0.012, 0.004], sun: [0.95 * Math.max(0.1, level) + blast.value * 0.9, 0.17 * Math.max(0.1, level) + blast.value * 0.16, 0.018],
         sunDir: TOWARDS, density: 0.0066, falloff: 0.02, base: 0, ceiling: 0.985, sharpness: 4, glow: 1 });
-      for (const slab of slabs.values()) { const dz = slab.mesh.userData.z - camera.position.z; slab.mesh.visible = Math.abs(dz) < (slab.lod === 0 ? 150 : slab.lod === 1 ? 330 : 620) || (shown && dz < 0); }
+      // (once the amount stands, everything beyond the mouth of the clearing is always in the picture; what was run through is drawn only near the camera, also on the way back out)
+      for (const slab of slabs.values()) { const dz = slab.mesh.userData.z - camera.position.z; slab.mesh.visible = Math.abs(dz) < (slab.lod === 0 ? 150 : slab.lod === 1 ? 330 : 620) || (shown && dz < 0 && slab.mesh.userData.z < -RUN + 40); }
       // -- the amount: nothing, then a third of it at once and the rest heaved up after, white-hot and cooling to red; it pulses with the beat
       const out = emerged(after);
       block.visible = shown; block.position.y = NUM_Y - SIZE * 1.02 * (1 - out); block.scale.setScalar(SIZE); block.rotation.set(-0.04, Math.sin(t * 0.3) * 0.03, 0);
       numberAt.y = NUM_Y - SIZE * 1.02 * (1 - out);
-      coin.uniforms.uTime.value = T; coin.uniforms.uHeat.value = shown ? 0.34 * Math.exp(-after * 2.2) + returned * 0.25 : 0; coin.uniforms.uPower.value = shown ? 1 + 0.25 * Math.exp(-after * 2) + beat * 0.3 + returned * 0.7 : 0;
+      coin.uniforms.uTime.value = T; coin.uniforms.uHeat.value = shown ? 0.34 * Math.exp(-after * 2.2) + returned * 0.25 : 0; coin.uniforms.uPower.value = shown ? 1 + 0.25 * Math.exp(-after * 2) + (beat * 0.36 + music.crack * calm * 0.2) * TUNE.world + returned * 0.7 : 0;
+      // -- what is run past. Its light is real light: it borrows the two lamps that are idle through the flight (the one that
+      // lights the chest of the thing behind at its two close moments, and the one the figure becomes at the end).
+      { const by = !third && kicker.intensity === 0 ? relics.near(camera.position.z) : null;
+        if (!by) { kicker.color.setRGB(1, 0.62, 0.22); kicker.distance = 9; kicker.decay = 1.4; pyre.color.setRGB(1, 0.42, 0.1); pyre.distance = 60; pyre.decay = 1.5; pyre.position.set(HERE.x, HERE.y + 1.2 + up, HERE.z); }
+        // (a clap of the music strikes the neon alight; the gold comes into its own light as the way leaves the bridge)
+        relics.update({ now: t, camera, film, strike: Math.min(1, music.split) * calm, level: Math.max(0.3, level), beat, lamps: by ? [kicker, pyre] : null, gain: by === "gold" ? smooth(39.75, 40.5, t) : 1 }); }
       // -- sparks and embers
-      aimFireworks(sparks, camera, film, t); aimFireworks(sparksNear, camera, film, t); aimFireworks(burst, camera, film, t); aimEmbers(embers, camera, film);
-      const eu = embers.userData.uniforms; eu.uTime.value = T; eu.uGain.value = clamp(0.25 + 0.75 * level + thud); eu.uStorm.value = shown ? Math.exp(-after * 0.55) + returned : thud * 0.6;
+      aimFireworks(sparks, camera, film, t); aimFireworks(sparksNear, camera, film, t); aimFireworks(burst, camera, film, t); aimFireworks(fuse, camera, film, t); aimEmbers(embers, camera, film);
+      const eu = embers.userData.uniforms; eu.uTime.value = T; eu.uGain.value = clamp(0.25 + 0.75 * level + thud + music.spark * calm * 0.3 * TUNE.world + slam * 0.5); eu.uStorm.value = shown ? Math.exp(-after * 0.55) + returned : thud * 0.6;
       scene.userData.boardMaterial.emissiveIntensity = Math.max(0.15, level) * (0.7 + 0.3 * Math.sin(T * 7));
       // -- the film
-      const flash = shown ? Math.exp(-after * 14) * 0.6 + returned * Math.exp(-(t - BREAK[1]) * 6) * 0.16 : 0, enter = Math.exp(-(t - DROP) * 5);
+      // -- rings of bent air: through the fire at the drop; off the amount, growing as it comes until it goes past; off the figure when the beat returns
+      let wave = [0.5, 0.5, 0, 0], waveWidth = 0.07, dome = 0;
+      if (TUNE.wave > 0) {
+        const lens = 2 * Math.tan((camera.fov * Math.PI) / 360), b0 = t - HIT_DROP, b2 = t - BREAK[1];
+        if (b0 >= 0 && b0 < 0.7) { wave = [0.5, 0.5, 0.05 + b0 * 2.4, 0.05 * Math.exp(-b0 * 4.5)]; waveWidth = 0.06 + b0 * 0.2; }
+        else if (shown && !third && t < HIT_WAVE + 0.05) { const k = clamp((t - reveal) / (HIT_WAVE - reveal), 0, 0.99), radius = Math.tan(Math.asin(k)) / lens, p = onScreen(foot);
+          wave = [p[0], p[1], radius, 0.085 * smooth(0, 0.06, k) * (1 - smooth(0.82, 0.99, k))]; waveWidth = 0.045 + 0.11 * radius; dome = 1; }
+        else if (b2 >= 0 && b2 < 0.6) { const p = onScreen(here.set(HERE.x, HERE.y + 1.3 + up, HERE.z)); wave = [p[0], p[1], 0.03 + b2 * 2.9, 0.07 * Math.exp(-b2 * 5)]; waveWidth = 0.05 + b2 * 0.25; }
+        wave[3] *= TUNE.wave;
+      }
+      const flash = (shown ? Math.exp(-after * 14) * 0.6 + returned * Math.exp(-(t - BREAK[1]) * 6) * 0.16 : 0), enter = Math.exp(-Math.max(0, t - HIT_DROP) * 7);
       const dark = shown ? 0 : smooth(53.45, reveal - 0.05, t) * 0.94;
-      const glare = host ? smooth(GLARE_FROM, DROP - 0.1, t) * (t < DROP ? 1 : 0) : 0;         // the dive ends in a wall of fire…
-      const veil = t < DROP ? glare : Math.max(enter * 0.9, 0);                                 // …and the forest bursts through it on the beat
+      const glare = host ? smooth(GLARE_FROM, HIT_DROP - 0.06, t) * (t < HIT_DROP ? 1 : 0) : 0;      // the dive ends in a wall of fire…
+      const through = pull > 0 ? smooth(0.8, 0.985, pull) : 0;                                           // (…the same one it is thrown back out through at the end)
+      const veil = Math.max(t < HIT_DROP ? glare : enter * 0.9, through);                   // …and the forest bursts through it on the beat
       const lookAway = camera.position.distanceTo(look), looking = LOOKS.reduce((m, [from, to, , , tin, tout]) => Math.max(m, gate(t, from, to, tin, tout)), 0), reading = gate(t, 38.5, 39.58, 0.24, 0.2);
+      // what the music does to the frame: pushed in by the lows (and its bars with it), cracked white and pulled apart in its colours by the claps
+      const felt = grip * TUNE.image, crackle = music.crack * felt;
       return { scene, camera, look: {
-        opacity: (host ? smooth(GLARE_FROM, GLARE_FROM + 0.5, t) : smooth(0.4, 1.6, t)) * (1 - leave), cut: t < DROP + 0.05,
-        exposure: (third ? 0.74 : shown ? 0.82 : 0.9 + 0.12 * looking) + flash * 0.3 + accent * 0.04 + reading * 0.06, bloom: 0.6 + flash * 1.0 + (shown ? 0.16 : 0) + accent * 0.06, threshold: 1.0, vignette: 0.95, grain: 0.02,
-        aberration: 0.002 * (1 - looking) + flash * 0.03 + thud * 0.006, streak: 0.4 + flash, flare: 0, sharpen: 0.3 + reading * 0.15, contrast: 1.06, saturation: 1.05, shadows: [0, 0.003, 0.01],
-        ao: 0.95, aoRadius: 1.1, focus: third ? camera.position.distanceTo(v3.set(HERE.x, HERE.y + 1.3 + up, HERE.z)) : shown ? lerp(40, 150, smooth(0, 0.6, after)) : lerp(11, clamp(lookAway, 2.5, 30), looking),
-        aperture: third ? 0.0016 : shown ? 0.002 : 0.0024 * (1 - looking), shutter: third ? 0.4 : shown ? 0.4 * smooth(0.35, 1.2, after) : 0.62 - 0.34 * looking,
-        heat: 0.45 + (shown ? 0.9 * Math.exp(-after * 0.5) + 0.3 : 0) + 0.5 * usOn, radial: [0.5, 0.56, shown ? Math.exp(-after * 10) * 0.09 : enter * 0.3],
-        bars: (host ? smooth(GLARE_FROM, DROP, t) : 1) * (1 - leave), fade: veil > dark ? [1, 0.42, 0.07, veil] : [0, 0, 0, dark],
-        flash: [flash * 0.5, flash * 0.18, flash * 0.04], tint: [1.05, 0.93, 0.9] } };
+        opacity: (host ? smooth(GLARE_FROM, GLARE_FROM + 0.5, t) : smooth(0.4, 1.6, t)) * (1 - leave), cut: t < HIT_DROP + 0.02,
+        exposure: (third ? 0.74 : shown ? 0.82 : 0.9 + 0.12 * looking) + flash * 0.3 + crackle * 0.32 + beat * 0.05 * TUNE.world + reading * 0.06 + rush * 0.2, bloom: 0.6 + flash * 1.0 + (shown ? 0.16 : 0) + crackle * 0.3 + beat * 0.07 * TUNE.world + rush * 0.3, threshold: 1.0,
+        vignette: 0.95 + music.push * felt * 0.12, grain: 0.02,
+        aberration: 0.002 * (1 - looking) + flash * 0.03 + thud * 0.006 + (music.split * 0.011 + music.push * 0.004) * felt + slam * 0.02 * TUNE.image + rush * 0.009, streak: 0.4 + flash + accent * 0.3 * felt + rush * 0.6, flare: 0, sharpen: 0.3 + reading * 0.15, contrast: 1.06, saturation: 1.05, shadows: [0, 0.003, 0.01],
+        punch: (music.push * 0.034 * grip + slam * 0.02) * TUNE.punch, shift: [music.whip * felt * 0.012, 0],
+        wave, waveWidth, waveDome: dome, lines: [rush * 0.5 * TUNE.image, Math.floor(t * 30)],
+        ao: 0.95, aoRadius: 1.1, focus: third ? camera.position.distanceTo(v3.set(HERE.x, HERE.y + 1.3 + up, HERE.z)) : shown ? lerp(40, 150, smooth(0, 0.6, after)) : lerp(lerp(11, clamp(lookAway, 2.5, 30), looking), 1.9, bent),
+        aperture: third ? 0.0016 * (1 - pull) : shown ? 0.002 : 0.0024 * (1 - looking), shutter: third ? 0.4 + 0.5 * pull : shown ? 0.4 * smooth(0.35, 1.2, after) : 0.62 - 0.34 * looking,
+        heat: 0.45 + (shown ? 0.9 * Math.exp(-after * 0.5) + 0.3 : 0) + 0.5 * usOn, radial: [0.5, 0.56 - 0.06 * pull, (shown ? Math.exp(-after * 10) * 0.09 : enter * 0.3) + music.push * felt * 0.045 + slam * 0.1 * TUNE.image + rush * 0.34],
+        bars: (host ? smooth(GLARE_FROM, HIT_DROP, t) * (1 - through) : 1) * (1 - leave) * (1 + music.push * felt * 0.14), fade: veil > dark ? [1, 0.42, 0.07, veil] : [0, 0, 0, dark],
+        flash: [flash * 0.5 + crackle * 0.12, flash * 0.18 + crackle * 0.075, flash * 0.04 + crackle * 0.035], tint: [1.05, 0.93, 0.9] } };
   }
 }

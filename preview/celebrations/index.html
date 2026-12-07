@@ -36,6 +36,25 @@
   #music i { font-style: normal; opacity: .65; }
   #music i.warn { color: #ffcf8a; opacity: 1; }
   a { color: #a9d9f9; }
+
+  #tune { position: fixed; z-index: 1600; left: 10px; bottom: 10px; width: 372px; max-width: calc(100vw - 20px); font-size: 12px; color: #dfe7f0; }
+  #tune > button { font: inherit; padding: 5px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(10, 13, 19, .72); color: #a9b4c2; cursor: pointer; backdrop-filter: blur(10px); }
+  #tune > button:hover { color: #fff; }
+  #tune.closed > button { opacity: .45; } #tune.closed > button:hover { opacity: 1; }
+  #tune-panel { margin-top: 8px; padding: 12px 14px 10px; border-radius: 16px; border: 1px solid rgba(255, 150, 90, .22); background: rgba(12, 10, 10, .9); backdrop-filter: blur(14px); box-shadow: 0 20px 70px rgba(0, 0, 0, .6); }
+  #tune.closed #tune-panel { display: none; }
+  #tune h2 { margin: 0 0 8px; font-size: 11px; letter-spacing: .2em; font-weight: 600; color: #ffb27a; text-transform: uppercase; }
+  #tune .jumps { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+  #tune .jumps button, #tune .ends button { font: inherit; padding: 4px 9px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .13); background: rgba(255, 255, 255, .05); color: #dfe7f0; cursor: pointer; }
+  #tune .jumps button:hover, #tune .ends button:hover { background: rgba(255, 255, 255, .13); }
+  #tune .jumps button.hit { border-color: rgba(255, 170, 110, .55); color: #ffc79d; }
+  #tune label { display: grid; grid-template-columns: 138px 1fr 46px; align-items: center; gap: 8px; margin: 3px 0; color: #a9b4c2; }
+  #tune label input[type=range] { width: 100%; accent-color: #ff9a57; }
+  #tune label output { text-align: right; color: #dfe7f0; font-variant-numeric: tabular-nums; }
+  #tune label.check { grid-template-columns: auto 1fr; }
+  #tune .ends { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+  #tune .ends button.on { background: rgba(255, 154, 87, .22); border-color: rgba(255, 154, 87, .7); color: #fff; }
+  #tune p { margin: 8px 0 0; color: #7c8695; line-height: 1.45; } #tune p b { color: #dfe7f0; font-weight: 600; user-select: all; }
 </style>
 </head>
 <body>
@@ -87,6 +106,27 @@
         <label>20 000 · Burn This Shit Down (inteira ou o trecho 00:04–01:10) <i data-state></i> <input type="file" accept="audio/*,video/mp4,video/webm,.mp3,.m4a,.wav,.ogg,.opus,.flac,.webm,.mp4,.mkv" data-clip="20000"></label>
       </div>
       <p id="status"></p>
+    </div>
+  </div>
+  <div id="tune" class="closed" hidden>
+    <button id="tune-tab" type="button">Afinar os 20 000 ▴</button>
+    <div id="tune-panel">
+      <h2>Tocar a partir de</h2>
+      <div class="jumps">
+        <button data-from="0">Início</button><button data-from="9">Mergulho no globo</button><button class="hit" data-from="11.4">Drop e néon dos 5 000</button>
+        <button data-from="26.6">Árvore</button><button data-from="36">Ponte</button><button class="hit" data-from="39.4">Ouro dos 10 000</button><button data-from="46.4">Queda do monstro</button>
+        <button class="hit" data-from="50.4">Chão a abrir e número</button><button data-from="57">Vista de fora</button><button data-from="60.4">Final</button>
+      </div>
+      <h2>Força de cada efeito</h2>
+      <label>Soco de câmara <input type="range" min="0" max="250" step="5" data-tune="punch"><output></output></label>
+      <label>Tremor <input type="range" min="0" max="250" step="5" data-tune="shake"><output></output></label>
+      <label>Imagem na batida <input type="range" min="0" max="250" step="5" data-tune="image"><output></output></label>
+      <label>Fogo e luz na batida <input type="range" min="0" max="250" step="5" data-tune="world"><output></output></label>
+      <label>Onda de choque <input type="range" min="0" max="250" step="5" data-tune="wave"><output></output></label>
+      <label title="Quanto antes da batida os efeitos começam. Sobe se te parecerem atrasados em relação ao som, desce se te parecerem adiantados.">Sincronia com o som <input type="range" min="-80" max="160" step="5" data-tune="lead" data-unit="ms"><output></output></label>
+      <label class="check"><input type="checkbox" data-tune="finale"> Final novo (puxado para trás, sai pelo globo e a dashboard volta)</label>
+      <div class="ends"><button id="tune-new" type="button">Como eu deixei</button><button id="tune-old" type="button">Sem os efeitos novos</button></div>
+      <p>Mexe enquanto a cena toca: muda na hora. Quando estiver ao teu gosto, diz-me estes valores: <b id="tune-values"></b></p>
     </div>
   </div>
   <script type="module" src="/dist/main.js"></script>

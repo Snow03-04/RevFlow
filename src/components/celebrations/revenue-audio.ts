@@ -240,21 +240,22 @@ export function createRevenueAudio(onPreference: (enabled: boolean) => void = ()
      * returned clock follows that same audio clock. When the file arrives late, or the sound is
      * switched on halfway, the music joins at the position the picture has reached. Muted,
      * private or without an audio device, the timeline simply runs on the page's clock.
+     * `from` starts the timeline that many seconds in (a preview of one moment): the music joins there too.
      */
-    async begin(milestone: RevenueMilestone, options: { cinematic?: boolean; waitMs?: number } = {}): Promise<RevenueSession> {
+    async begin(milestone: RevenueMilestone, options: { cinematic?: boolean; waitMs?: number; from?: number } = {}): Promise<RevenueSession> {
       stop(); wake();
       // a context that was just created needs a moment to start running
       if (ctx && ctx.state !== "running" && allowed()) await Promise.race([ctx.resume().catch(() => {}), new Promise(resolve => window.setTimeout(resolve, 250))]);
       const current = playback, score = revenueCelebrationScore(milestone, !!options.cinematic);
       // Decode before the first frame when the music opens the sequence (its first bar, or a way into it); a silent lead-in leaves time.
-      if (allowed() && ctx?.state === "running" && (score.lead < 2 || score.intro)) {
+      if (allowed() && ctx?.state === "running" && (score.lead < 2 || score.intro || options.from)) {
         await Promise.race([loadMusic(score.url), new Promise(resolve => window.setTimeout(resolve, options.waitMs ?? 3500))]);
       }
       const context = ctx?.state === "running" ? ctx : null;
       // The timeline: `origin` on the page clock, re-anchored to the audio clock once sound runs.
       // It opens a moment ahead of the page clock so the first bar can be placed, not chased.
       let anchor: { context: AudioContext; at: number } | null = null;
-      const origin = performance.now() / 1000 + (context ? .14 : 0);
+      const origin = performance.now() / 1000 + (context ? .14 : 0) - Math.max(0, options.from ?? 0);
       let musicGain: GainNode | null = null, effectsGain: GainNode | null = null, clip: AudioBufferSourceNode | null = null;
       let starting = false, ended = false, led = false;
       const cues: { at: number; sound: RevenueSamples; gain: number; pan: number; buffer: AudioBuffer | null; started: boolean }[] = [];

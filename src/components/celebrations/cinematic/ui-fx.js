@@ -336,14 +336,16 @@ export function createBurn(host, { span = 5, each = 2.4, seed = 11 } = {}) {
           const u = clamp((t - s.at) / (p.start + each - s.at), 0, 1.3), radius = t < s.at ? -1e4 : -6 * m + (s.reach + 6 * m) * (0.3 * u + 0.7 * Math.pow(u, 1.8));
           return [s.x, s.y, radius, s.at, s.from[0], s.from[1], s.arc]; });
         out.push({ x: p.box.left, y: p.box.top, w: p.box.width, h: p.box.height, ragged: m, lit: t > p.start - FLIGHT && t < p.start + each * 1.3 ? 1 : 0, gone: k >= 1, seats });
-        if (restored || p.dropped) continue;
+        if (restored) continue;
         const heat = smooth(p.start - 0.1, p.start + each * 0.7, t);
         // When the holes are about to close over the last of a panel, the panel is dropped from the picture as it stands, a
         // sliver short of gone (the sliver is under the char the shader draws). A panel is never cut away to nothing: at the
         // moment one was, the browser stood still for a quarter of a second.
         const open = (x, y) => !seats.some((s) => Math.hypot(x - s[0], y - s[1]) < s[2] + m * 1.25 + 30);
         let left = k >= 1 ? 0 : 1; if (left) { left = 0; for (let i = 0; i <= 12 && !left; i++) for (let j = 0; j <= 12; j++) if (open(p.box.left + (p.box.width * i) / 12, p.box.top + (p.box.height * j) / 12)) { left = 1; break; } }
-        if (!left) { p.dropped = true; p.el.style.opacity = "0"; continue; }
+        if (!left) { if (!p.dropped) { p.dropped = true; p.el.style.opacity = "0"; } continue; }
+        // (run backwards — the end of the 20 000 — a panel that had gone comes back as it went: out of its last sliver)
+        if (p.dropped) { p.dropped = false; p.el.style.opacity = UNTOUCHED.get(p.el)?.opacity ?? ""; p.last = ""; }
         // the real panel is cut round, a little wider than the fire has eaten: the char drawn over it has the ragged edge
         const holes = seats.filter((s) => s[2] + m * 1.25 > 0.5).map((s) => { const wide = s[2] + m * 1.25;
           return `radial-gradient(circle at ${(s[0] - p.box.left).toFixed(1)}px ${(s[1] - p.box.top).toFixed(1)}px,transparent ${wide.toFixed(1)}px,#000 ${(wide + 1).toFixed(1)}px)`; });
@@ -360,6 +362,65 @@ export function createBurn(host, { span = 5, each = 2.4, seed = 11 } = {}) {
     },
   };
 }
+
+/** Take away whatever is still smouldering over a page (a new sequence is starting, or the last one is being put away). */
+export function clearAfterglow(host) { for (const el of host?.root?.querySelectorAll?.(".rf-afterglow") ?? []) el.remove(); }
+/**
+ * After the 20 000: the page is back exactly as it was, and for a few seconds it still smoulders. Nothing of the page is
+ * touched — this is a layer over it: an edge of ember round every panel that was burnt, fading; cinders coming down past
+ * them; the heat of it all in the corners of the screen. It removes itself (`seconds` later, or as soon as the page goes).
+ */
+const AFTERGLOW_CSS = `
+.rf-afterglow{position:fixed;inset:0;z-index:61;pointer-events:none;overflow:hidden;contain:strict}
+.rf-afterglow canvas{position:absolute;inset:0;width:100%;height:100%}
+.rf-afterglow i{position:absolute;display:block;border-radius:14px;mix-blend-mode:screen;will-change:opacity}
+.rf-afterglow b{position:absolute;inset:0;display:block;background:radial-gradient(ellipse at 50% 50%,transparent 52%,rgba(255,84,10,.2) 100%);mix-blend-mode:screen;will-change:opacity}`;
+export function createAfterglow(host, { seconds = 4.2 } = {}) {
+  clearAfterglow(host);
+  const root = host?.root; if (!root?.isConnected) return { stop() {} };
+  const W = window.innerWidth, H = window.innerHeight, r = rng(29), layer = document.createElement("div");
+  layer.className = "rf-afterglow"; layer.setAttribute("aria-hidden", "true");
+  const style = document.createElement("style"); style.textContent = AFTERGLOW_CSS; layer.append(style);
+  const heat = document.createElement("b"); layer.append(heat);
+  // every panel keeps an edge of ember for a moment, each going out in its own time
+  const rims = host.panels().filter((el) => !el.closest?.(".rf-shards")).map((el) => el.getBoundingClientRect()).filter((box) => box.width > 4 && box.height > 4).slice(0, BURN_PANELS).map((box) => {
+    const el = document.createElement("i"), radius = getComputedStyleRadius(box);
+    el.style.cssText = `left:${box.left.toFixed(1)}px;top:${box.top.toFixed(1)}px;width:${box.width.toFixed(1)}px;height:${box.height.toFixed(1)}px;border-radius:${radius}px;`
+      + `box-shadow:inset 0 0 ${Math.round(clamp(Math.min(box.width, box.height) * 0.22, 10, 44))}px rgba(255,96,14,.55),inset 0 -2px 6px rgba(255,190,90,.5),0 0 22px rgba(255,70,8,.28)`;
+    layer.append(el); return { el, lasts: 0.45 + r() * 0.5, flicker: 5 + r() * 9, phase: r() * 6.28 }; });
+  // cinders, still coming down
+  const canvas = document.createElement("canvas"), dpr = Math.min(window.devicePixelRatio || 1, 1.5), ctx = canvas.getContext("2d");
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); layer.append(canvas);
+  const cinders = Array.from({ length: clamp(Math.round((W * H) / 16000), 40, 150) }, () => ({ x: r() * W, y: -r() * H * 1.1 - 10, fall: 70 + r() * 190, drift: (r() - 0.5) * 50, sway: 10 + r() * 34, rate: 0.8 + r() * 2.2, phase: r() * 6.28, size: 0.7 + r() * r() * 2.6, lasts: 0.5 + r() * 0.5, white: r() < 0.16 }));
+  root.append(layer);
+  const started = performance.now(); let raf = 0, done = false;
+  const stop = () => { if (done) return; done = true; cancelAnimationFrame(raf); layer.remove(); };
+  const tick = (stamp) => {
+    const t = (stamp - started) / 1000, k = t / seconds;
+    if (done) return;
+    if (k >= 1 || !layer.isConnected || document.hidden) { stop(); return; }
+    heat.style.opacity = ((1 - smooth(0, 0.7, k)) * (0.8 + 0.2 * Math.sin(t * 11))).toFixed(3);
+    for (const rim of rims) rim.el.style.opacity = (Math.max(0, 1 - k / rim.lasts) ** 1.6 * (0.72 + 0.28 * Math.sin(t * rim.flicker + rim.phase))).toFixed(3);
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.globalCompositeOperation = "lighter";
+      for (const c of cinders) {
+        const life = k / c.lasts; if (life >= 1) continue;
+        const y = c.y + c.fall * t + 30 * t * t, x = c.x + c.drift * t + Math.sin(t * c.rate + c.phase) * c.sway; if (y < -6 || y > H + 6) continue;
+        const glow = (1 - life) ** 1.4 * (0.55 + 0.45 * Math.sin(t * (6 + c.rate * 3) + c.phase * 3)), tail = 3 + c.fall * 0.03;
+        ctx.globalAlpha = glow * 0.5; ctx.strokeStyle = c.white ? "#ffe9c2" : "#ff7a1c"; ctx.lineWidth = c.size * 0.8;
+        ctx.beginPath(); ctx.moveTo(x - Math.cos(t * c.rate + c.phase) * c.sway * c.rate * 0.012, y - tail); ctx.lineTo(x, y); ctx.stroke();
+        ctx.globalAlpha = glow; ctx.fillStyle = c.white ? "#fff3dc" : "#ff9a3a"; ctx.beginPath(); ctx.arc(x, y, c.size, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = glow * 0.22; ctx.fillStyle = "#ff5a10"; ctx.beginPath(); ctx.arc(x, y, c.size * 4, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+  return { stop };
+}
+/** The corner radius an ember edge is given: that of a card of this size in the app. */
+function getComputedStyleRadius(box) { return Math.round(clamp(Math.min(box.width, box.height) * 0.16, 6, 16)); }
 
 /** Fade the whole interface out and back without touching what each panel shows (5 000). */
 export function createVeil(host) {

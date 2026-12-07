@@ -26,6 +26,13 @@ export const LOOK = {
   // the whole picture
   blur: 0, heat: 0, lids: 2, opacity: 1, overlay: 0, bars: 0,
   fade: [0, 0, 0, 0], flash: [0, 0, 0], radial: [0.5, 0.5, 0], rays: [0.5, 0.5, 0, 0.94],
+  // the frame itself, on a beat: pushed in (0.04 = four per cent closer), knocked aside (fractions of the frame)
+  punch: 0, shift: [0, 0],
+  // a ring of bent air travelling out from a point: centre (x, y), radius and strength in heights of the frame; how thick it is
+  // (waveDome 1: it stands on the ground — only what is above its centre is drawn)
+  wave: [0.5, 0.5, 0, 0], waveWidth: 0.07, waveDome: 0,
+  // lines of speed that run in on the middle of the frame: how strong, and which set of them
+  lines: [0, 0],
 };
 
 const QUAD_VERT = `varying vec2 vUv; void main() { vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }`;
@@ -93,6 +100,7 @@ uniform sampler2D tScene, tAO, tDof; uniform vec2 uRes;
 uniform float uTime, uBloom, uThreshold, uBlur, uVignette, uGrain, uAberration, uLids, uOpacity, uOverlay, uBars, uExposure, uHeat, uStreak, uFlare, uSharpen, uContrast, uSaturation;
 uniform float uAo, uDof, uShutter;
 uniform vec4 uFade, uRays; uniform vec3 uFlash, uRadial, uTint, uShadows, uHighlights; uniform mat4 uReproject;
+uniform float uWaveDome; uniform vec3 uFrame, uLines; uniform vec4 uWave;      // punch, shift x, shift y · lines, set, wave width · centre, radius, strength
 varying vec2 vUv;
 ${NOISE}
 ${DEPTH}
@@ -114,8 +122,23 @@ vec4 pictureAt(vec2 uv) {
 // the same, read cheaply: for the taps of the motion blur, which are averaged anyway
 vec4 pictureFast(vec2 uv) { vec4 c = texture2D(tScene, uv); if (uDof > .5) { vec4 d = texture2D(tDof, uv); c.rgb = mix(c.rgb, d.rgb, smoothstep(.08, .42, d.a)); } return c; }
 vec3 bright(vec2 uv, float lod, float knee) { vec3 c = textureLod(tScene, uv, lod).rgb; return max(c - knee, 0.); }
+// Lines of speed that run in on a point: wedges, each starting at its own distance from it and widening to the edge of the frame.
+float speedLines(vec2 d, float set) {          // d: from the point, in heights of the frame
+  float a = (atan(d.y, d.x) / 6.28318 + .5) * 168., r = length(d), k = floor(a), f = abs(fract(a) - .5) * 2.;
+  float h = hash11(k * 1.31 + set * 57.3 + 1.), g = hash11(k * 2.17 + set * 91.7 + 3.), from = .14 + .52 * g;
+  float wide = smoothstep(from, from + .5 + g * .4, r) * (.3 + .7 * hash11(k * 3.7 + set * 13.1));
+  return step(.56, h) * (1. - smoothstep(wide - .22, wide, f)) * step(from, r);
+}
 void main() {
-  vec2 uv = vUv, c = uv - .5;
+  vec2 uv = vUv, c = uv - .5; float aspect = uRes.x / uRes.y;
+  // the frame itself, on a beat: pushed in, knocked aside
+  if (uFrame.x != 0. || uFrame.y != 0. || uFrame.z != 0.) uv = c * (1. - uFrame.x) + .5 + uFrame.yz;
+  // a ring of bent air on its way out: whatever is behind it is seen displaced, as through a lens, and its leading edge catches the light
+  vec2 bend = vec2(0.); float front = 0.;
+  if (uWave.w != 0.) { vec2 d = (uv - uWave.xy) * vec2(aspect, 1.); float r = length(d), x = (r - uWave.z) / uLines.z, g = exp(-x * x);
+    float standing = mix(1., smoothstep(-.01, .07, d.y), uWaveDome), uneven = .35 + .65 * vnoise(vec2(atan(d.y, d.x) * 2.6 + 9., uWave.z * 5.));
+    bend = d / max(r, 1e-4) / vec2(aspect, 1.) * (-x * g) * uWave.w * standing; uv += bend;
+    front = exp(-x * x * 5.) * smoothstep(-.9, .1, x) * min(1., abs(uWave.w) * 40.) * standing * uneven; }
   // hot air: the picture wavers, more towards the bottom where the fire is
   if (uHeat > .0001) uv += vec2(sin(uv.y * 58. + uTime * 7.3) * (vnoise(uv * 9. + uTime * .7) - .2), cos(uv.x * 44. - uTime * 5.1) * .6) * uHeat * .0026 * (1.4 - uv.y);
   vec4 base = pictureAt(uv);
@@ -135,7 +158,7 @@ void main() {
     for (int i = 0; i < 20; i++) { float f = (float(i) + hash21(gl_FragCoord.xy + float(i) * 7.3)) / 20.; acc += textureLod(tScene, uv + dir * f, uBlur + .6); }
     base = acc / 20.;
   }
-  if (uAberration > .0001) { vec2 off = c * uAberration; base.r = pictureAt(uv + off).r; base.b = pictureAt(uv - off).b; }
+  if (uAberration > .0001 || front > .001) { vec2 off = c * uAberration + bend * .55; base.r = pictureAt(uv + off).r; base.b = pictureAt(uv - off).b; }
   vec3 col = base.rgb;
   if (uSharpen > .001) { vec3 around = (textureLod(tScene, uv + vec2(1., 0.) / uRes, 0.).rgb + textureLod(tScene, uv - vec2(1., 0.) / uRes, 0.).rgb + textureLod(tScene, uv + vec2(0., 1.) / uRes, 0.).rgb + textureLod(tScene, uv - vec2(0., 1.) / uRes, 0.).rgb) * .25;
     col = max(col + clamp(col - around, -.25, .25) * uSharpen * (1. - uDof * smoothstep(.07, .4, texture2D(tDof, uv).a)), 0.); }
@@ -149,6 +172,7 @@ void main() {
   vec3 glow = max(soft(uv, 2.).rgb - uThreshold, 0.) * .3 + max(soft(uv, 3.5).rgb - uThreshold, 0.) * .28
     + max(soft(uv, 5.).rgb - uThreshold, 0.) * .24 + max(soft(uv, 6.5).rgb - uThreshold * .7, 0.) * .22;
   col += glow * uBloom;
+  col += (col * .8 + vec3(.26, .09, .018)) * front * .34;
   // an anamorphic streak: the brightest lights drag a thin blue-white line across the frame
   if (uStreak > .001) { vec3 acc = vec3(0.); for (int i = -8; i <= 8; i++) { float f = float(i) / 8.; acc += bright(uv + vec2(f * .34, 0.), 4.5, uThreshold * 2.2) * (1. - abs(f)) * (1. - abs(f)); } col += acc * vec3(.55, .72, 1.) * uStreak * .11; }
   // ghosts of the brightest lights, mirrored through the centre of the lens, and a faint halo
@@ -174,6 +198,8 @@ void main() {
   col = mix(vec3(luma), col, uSaturation);
   col = (col - .5) * uContrast + .5;
   col += uShadows * (1. - smoothstep(0., .45, luma)) + uHighlights * smoothstep(.55, 1., luma);
+  // lines of speed, as light: the picture is going somewhere fast
+  if (uLines.x > .001) col += vec3(1., .86, .7) * speedLines(c * vec2(aspect, 1.), uLines.y) * uLines.x;
   float vig = smoothstep(1.02, .28, length(c * vec2(1.05, 1.25)));
   col *= mix(1., vig, uVignette);
   // film grain, and a last touch of dither so long gradients (skies, fog) never band
@@ -217,7 +243,8 @@ export function createFilm(canvas) {
     uVignette: { value: 0.6 }, uGrain: { value: 0.035 }, uHeat: { value: 0 }, uAberration: { value: 0 }, uLids: { value: 2 }, uOpacity: { value: 1 }, uOverlay: { value: 0 }, uBars: { value: 0 }, uExposure: { value: 1 },
     uStreak: { value: 0 }, uFlare: { value: 0 }, uSharpen: { value: 0 }, uContrast: { value: 1 }, uSaturation: { value: 1 }, uAo: { value: 0 }, uDof: { value: 0 }, uShutter: { value: 0 },
     uFade: { value: new THREE.Vector4() }, uRays: { value: new THREE.Vector4(0.5, 0.5, 0, 0.94) }, uFlash: { value: new THREE.Vector3() }, uRadial: { value: new THREE.Vector3(0.5, 0.5, 0) }, uTint: { value: new THREE.Vector3(1, 1, 1) },
-    uShadows: { value: new THREE.Vector3() }, uHighlights: { value: new THREE.Vector3() }, uReproject: { value: new THREE.Matrix4() } };
+    uShadows: { value: new THREE.Vector3() }, uHighlights: { value: new THREE.Vector3() }, uReproject: { value: new THREE.Matrix4() },
+    uFrame: { value: new THREE.Vector3() }, uWave: { value: new THREE.Vector4(0.5, 0.5, 0, 0) }, uLines: { value: new THREE.Vector3(0, 0, 0.07) }, uWaveDome: { value: 0 } };
   const aoUniforms = { tDepth: uniforms.tDepth, uLens: lens, uRes: uniforms.uRes, uRadius: { value: 1.5 }, uTime: uniforms.uTime };
   const dofUniforms = { tScene: uniforms.tScene, tDepth: uniforms.tDepth, uLens: lens, uRes: { value: new THREE.Vector2(1, 1) }, uFocus: { value: new THREE.Vector3(10, 0, 12) } };
   const triangle = new THREE.BufferGeometry();
@@ -291,6 +318,7 @@ export function createFilm(canvas) {
       u.uAo.value = useAo ? L.ao : 0; u.uDof.value = useDof ? 1 : 0; u.uShutter.value = useBlur ? L.shutter : 0;
       u.uFade.value.set(...L.fade); u.uRays.value.set(...L.rays); u.uFlash.value.set(...L.flash); u.uRadial.value.set(...L.radial); u.uTint.value.set(...L.tint);
       u.uShadows.value.set(...L.shadows); u.uHighlights.value.set(...L.highlights);
+      u.uFrame.value.set(L.punch, L.shift[0], L.shift[1]); u.uWave.value.set(...L.wave); u.uLines.value.set(L.lines[0], L.lines[1], Math.max(1e-3, L.waveWidth)); u.uWaveDome.value = L.waveDome;
       renderer.setClearColor(0x000000, 0);
       renderer.clear();
       renderer.render(printScene, postCamera);

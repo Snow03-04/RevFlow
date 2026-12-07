@@ -50,7 +50,7 @@ const CSS = `
 // One progressively warmer tone for every thousand. Use the amount, not the effect's
 // energy: the smaller celebrations after 10k must stay gold as revenue keeps growing.
 const GOLD_STEPS = ["#ffffff", "#fffdf5", "#fff9e9", "#fff4db", "#f3ddb3", "#f2dcb2", "#efd7a6", "#ecd29f", "#e8cd99", "#e4c795"];
-type Moment = { milestone: RevenueMilestone; currency: string; caption: string; delay: number };
+type Moment = { milestone: RevenueMilestone; currency: string; caption: string; delay: number; from: number };
 type Mode = "idle" | "wait" | "flat" | "rich" | "scene" | "private";
 
 /** A finite, local-only overlay shared by the dashboard and the globe's shadow root. */
@@ -236,7 +236,7 @@ export function createRevenueStage(parent: HTMLElement, options: {
         new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Sequence took too long to prepare")), 30_000)),
       ]);
       if (!alive() || options.privateNumbers() || !cinema) { sequence.dispose(); flat(false); return; }
-      const sound = await audio.begin(milestone, { cinematic });
+      const sound = await audio.begin(milestone, { cinematic, from: moment.from });
       if (!alive()) { sound.stop(); sequence.dispose(); return; }
       session = sound;
       sequence.begin?.(sound); // the page as it is at this instant: the panels that break or burn (and the sound of it)
@@ -413,9 +413,10 @@ export function createRevenueStage(parent: HTMLElement, options: {
       warmedOnce = true;
       void build(revenueMilestone(1000), currency).then(sequence => sequence.dispose()).catch(() => {});
     },
-    show(milestones: RevenueMilestone[], currency: string, caption = "em faturação hoje", sceneDelay = 0) {
+    /** `from`: start a cinematic sequence that many seconds in, music and all (previews only). */
+    show(milestones: RevenueMilestone[], currency: string, caption = "em faturação hoje", sceneDelay = 0, from = 0) {
       if (disposed || document.hidden) return;
-      const moments = milestones.map(milestone => ({ milestone, currency, caption, delay: milestone.scene ? sceneDelay : 0 }));
+      const moments = milestones.map(milestone => ({ milestone, currency, caption, delay: milestone.scene ? sceneDelay : 0, from: milestone.scene ? from : 0 }));
       if (!moments.length) return;
       // Play crossings in order. A cinematic milestone cannot discard 6k–9k,
       // and arrivals during a sequence wait instead of replacing earlier ones.
