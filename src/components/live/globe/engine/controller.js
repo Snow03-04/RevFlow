@@ -21,7 +21,6 @@ import { shopifyBadge, markPaidUpsell } from "./order-badges";
 import { protectGlobeFigures } from "./privacy";
 import { privateGlobe } from "@/lib/appearance";
 import { paintAdSpend } from "./ad-spend";
-import { paintGlobeActivity } from "./activity";
 import { activeGlobeStores } from "@/lib/live/globe-activity";
 import codes from "./world-codes.json";
 
@@ -100,7 +99,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
 
   // ---------------------------------------------------------------- state
   const S = {
-    activity: null, activityFailed: false, sourceMap: {},
+    activity: null, sourceMap: {},
     sales: null, upsells: new Map(), stores: [], byKey: {}, orders: new Map(), shown: new Set(), prev: [], ads: { at: 0, updated: 0, today: {} }, week: {},
     filter: initialStore || localStorage.getItem("revflow.globe.store") || "all", mode: "live", vnow: null, skew: 0, day: "", ready: false, live: false, passed: "", topic: "", milestoneAccount: "", timeZone: "UTC",
   };
@@ -109,12 +108,6 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
   function paintSpend() {
     paintAdSpend(root, { report: adPacing, store: S.filter, day: S.day, replaying: !!away || S.mode !== "live",
       privateNumbers: privateGlobe() || wrap.classList.contains("nofig"), formatMoney: money0 });
-    paintActivity();
-  }
-  function paintActivity() {
-    paintGlobeActivity(root, { stores: S.activity, failed: S.activityFailed, replaying: !!away || S.mode !== "live",
-      privateNumbers: privateGlobe() || wrap.classList.contains("nofig") });
-    $("#live-activity").hidden ||= !loadActivity;
   }
   // Set while a past day is on screen (see "replaying a day"): that day's name and the live picture it replaced.
   let away = null;
@@ -193,7 +186,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
   const celebrationHost = {
     root: wrap,
     // Only what is on screen: panels the privacy setting removed are never touched, so never brought back.
-    panels: () => [...root.querySelectorAll("header .brand, header .top, .hero, .kpis .card, .week, .pace, .right, #chips, #ad-progress, #live-activity")].filter(onScreen),
+    panels: () => [...root.querySelectorAll("header .brand, header .top, .hero, .kpis .card, .week, .pace, .right, #chips, #ad-progress")].filter(onScreen),
     globe: { look: (v) => globe.look(v), dolly: (v) => globe.dolly(v), disc: () => globe.disc() || { x: innerWidth / 2, y: innerHeight / 2, r: Math.min(innerWidth, innerHeight) * 0.3 } },
   };
   // A celebration asked for from the preview button: `waiting` while its scene is being built, `playing` until it ends.
@@ -448,7 +441,6 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
   }
 
   function setLive() {
-    paintActivity();
     const p = $("#live");
     p.className = "pill " + (S.mode === "replay" ? "replay" : S.live ? "on" : "off");
     p.querySelector("b").textContent = S.mode === "replay" ? (away ? `REPETIÇÃO · ${dayShort(away.ymd)}` : "REPETIÇÃO") : S.live ? "AO VIVO" : "A LIGAR";
@@ -1038,24 +1030,24 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
     let pending = null;
     const readActivity = async () => {
       if (pending || dead || document.hidden || away || S.mode !== "live") return;
-      if (!navigator.onLine) { S.activityFailed = true; paintActivity(); return; }
+      if (!navigator.onLine) return;
       const request = new AbortController(); pending = request;
       try {
         const stores = await loadActivity(AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]));
         if (dead || request.signal.aborted) return;
-        S.activity = stores; S.activityFailed = false;
-      } catch { if (!dead && !request.signal.aborted) S.activityFailed = true; }
+        S.activity = stores;
+      } catch { /* Keep the last active-store list; incoming sales also promote stores. */ }
       finally {
         if (pending === request) pending = null;
-        if (!dead) { refresh(); paintActivity(); }
+        if (!dead) refresh();
       }
     };
     const pause = () => { pending?.abort(); pending = null; };
     cleanups.push(pause);
-    every(readActivity, 30_000);
+    every(readActivity, STATE_EVERY);
     on(document, "visibilitychange", () => { if (document.hidden) pause(); else void readActivity(); });
     on(window, "online", readActivity);
-    on(window, "offline", () => { pause(); S.activityFailed = true; paintActivity(); });
+    on(window, "offline", pause);
     void readActivity();
   }
   debug?.({ stage: revenueStage, hold, host: celebrationHost, get state() { return S; }, get globe() { return globe; }, compute, startReplay, stopReplay, root });
