@@ -24,7 +24,19 @@ button { font: inherit; color: inherit; }
 #app > * { pointer-events: auto; }
 #slot { grid-column: 2; grid-row: 2; pointer-events: none !important; min-height: 0; }
 #slot { display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; }
-#ad-progress { width: min(100%, 520px); padding: 10px 4px; color: var(--dim); }
+#globe-bottom { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 4px 20px; width: min(100%, 820px); }
+#ad-progress { flex: 1 1 210px; max-width: 520px; min-width: 0; padding: 10px 4px; color: var(--dim); }
+#live-activity { flex: 0 1 auto; min-width: 0; padding: 10px 4px; color: var(--dim); font-size: 11px; }
+.activity-head, .activity-values { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.activity-head { margin-bottom: 5px; font-size: 10px; }
+.activity-head > span:first-child { display: inline-flex; align-items: center; gap: 5px; }
+.activity-head i { width: 4px; height: 4px; border-radius: 50%; background: #7faeac; }
+#live-activity-status { color: var(--faint); }
+.activity-values { flex-wrap: wrap; gap: 4px 12px; }
+.activity-values > span { white-space: nowrap; }
+.activity-values b { font-weight: 600; color: #b6ccdc; }
+#live-activity.partial .activity-head i { background: #b7a16e; }
+.gw.private-money #live-activity, .gw.nofig #live-activity { display: none; }
 .ad-progress-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; margin-bottom: 7px; }
 #ad-progress-values { color: #7f9cb1; }
 #ad-progress-track { height: 3px; overflow: hidden; border-radius: 9px; background: rgba(169,217,249,.12); }

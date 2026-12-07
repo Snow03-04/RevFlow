@@ -6,6 +6,8 @@ import type { GlobeMessage, GlobeOrder, GlobeState } from "@/types/globe";
 import type { PacingReport } from "@/lib/ads/pacing";
 import { celebrationPreview } from "@/lib/appearance";
 import { groupGlobeOrder } from "@/lib/live/reporting-stores";
+import { clientEnv } from "@/lib/env";
+import type { LiveStore } from "@/types/live";
 
 /**
  * The live globe: today's revenue, a 3D globe and every new order landing on it
@@ -23,6 +25,7 @@ export function LiveGlobe({ initialStore, canPreviewCelebrations = false }: { in
     let dispose: (() => void) | undefined;
     let cancelled = false;
     let sourceMap: Record<string, string> = {};
+    let activityUser: string | null = null;
     const supabase = createClient();
     const read = async <T,>(url: string, signal?: AbortSignal): Promise<T> => {
       const response = await fetch(url, { cache: "no-store", signal });
@@ -47,6 +50,28 @@ export function LiveGlobe({ initialStore, canPreviewCelebrations = false }: { in
         loadState: async () => { const state = await read<GlobeState>("/api/live/globe"); sourceMap = state.sourceMap ?? {}; return state; },
         loadSales: (signal: AbortSignal) => read("/api/live/globe/sales", signal),
         loadPacing: (signal: AbortSignal) => read<PacingReport>("/api/ads/pacing", signal),
+        // Same authenticated reader as Lojas em direto; no extra Netlify route or stored snapshots.
+        loadActivity: async (signal: AbortSignal): Promise<LiveStore[]> => {
+          const { data: { session }, error } = await supabase.auth.getSession();
+          signal.throwIfAborted();
+          if (error) throw error;
+          if (!session || activityUser && activityUser !== session.user.id) {
+            window.location.assign(session ? "/globe" : "/login?redirectTo=%2Fglobe");
+            throw new Error("unauthorized");
+          }
+          activityUser = session.user.id;
+          const response = await fetch(`${clientEnv.supabaseUrl}/functions/v1/revflow-live`, {
+            headers: { Authorization: `Bearer ${session.access_token}`, apikey: clientEnv.supabaseAnonKey },
+            cache: "no-store", credentials: "omit", signal,
+          });
+          if (response.status === 401 || response.status === 402) {
+            window.location.assign(response.status === 401 ? "/login?redirectTo=%2Fglobe" : "/subscribe");
+            throw new Error("unauthorized");
+          }
+          if (!response.ok) throw new Error("live activity unavailable");
+          const data = await response.json() as { stores: LiveStore[] };
+          return data.stores;
+        },
         // A past day as it ended (yyyy-mm-dd), to replay it.
         loadDay: async (day: string) => { const state = await read<GlobeState>(`/api/live/globe?day=${encodeURIComponent(day)}`); sourceMap = state.sourceMap ?? {}; return state; },
         subscribe(topic: string, onMessage: (message: GlobeMessage) => void, onStatus: (live: boolean) => void) {

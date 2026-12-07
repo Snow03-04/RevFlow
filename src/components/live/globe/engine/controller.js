@@ -21,6 +21,8 @@ import { shopifyBadge, markPaidUpsell } from "./order-badges";
 import { protectGlobeFigures } from "./privacy";
 import { privateGlobe } from "@/lib/appearance";
 import { paintAdSpend } from "./ad-spend";
+import { paintGlobeActivity } from "./activity";
+import { activeGlobeStores } from "@/lib/live/globe-activity";
 import codes from "./world-codes.json";
 
 const GW = 1080, GH = 540, NB = " ";
@@ -66,13 +68,13 @@ const SCENE_AFTER_SALE = 950;
 
 /**
  * @param {HTMLElement} host element that receives the shadow root
- * @param {{ loadState: () => Promise<any>, loadDay?: (day: string) => Promise<any>, loadSales?: (signal: AbortSignal) => Promise<any>, loadPacing?: (signal: AbortSignal) => Promise<any>, subscribe: (topic: string, onMessage: (m: any) => void, onStatus: (live: boolean) => void) => () => void, initialStore?: string | null, debug?: (handle: any) => void , celebrationPreview?: boolean }} io
+ * @param {{ loadState: () => Promise<any>, loadDay?: (day: string) => Promise<any>, loadSales?: (signal: AbortSignal) => Promise<any>, loadPacing?: (signal: AbortSignal) => Promise<any>, loadActivity?: (signal: AbortSignal) => Promise<any>, subscribe: (topic: string, onMessage: (m: any) => void, onStatus: (live: boolean) => void) => () => void, initialStore?: string | null, debug?: (handle: any) => void , celebrationPreview?: boolean }} io
  *   `debug` receives a handle on the view for the isolated preview and for tests; the app does not pass it.
  *   `celebrationPreview` (an administrator's choice in Settings) adds a button that plays the milestone celebrations on demand.
  *   `loadDay` reads a past day (yyyy-mm-dd) as it ended, in the shape `loadState` answers with.
  * @returns {() => void} dispose
  */
-export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, subscribe, initialStore, debug, celebrationPreview = false }) {
+export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, loadActivity, subscribe, initialStore, debug, celebrationPreview = false }) {
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${STYLES}</style>${MARKUP}`;
   const $ = (s) => root.querySelector(s);
@@ -98,6 +100,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
 
   // ---------------------------------------------------------------- state
   const S = {
+    activity: null, activityFailed: false, sourceMap: {},
     sales: null, upsells: new Map(), stores: [], byKey: {}, orders: new Map(), shown: new Set(), prev: [], ads: { at: 0, updated: 0, today: {} }, week: {},
     filter: initialStore || localStorage.getItem("revflow.globe.store") || "all", mode: "live", vnow: null, skew: 0, day: "", ready: false, live: false, passed: "", topic: "", milestoneAccount: "", timeZone: "UTC",
   };
@@ -106,6 +109,12 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   function paintSpend() {
     paintAdSpend(root, { report: adPacing, store: S.filter, day: S.day, replaying: !!away || S.mode !== "live",
       privateNumbers: privateGlobe() || wrap.classList.contains("nofig"), formatMoney: money0 });
+    paintActivity();
+  }
+  function paintActivity() {
+    paintGlobeActivity(root, { stores: S.activity, failed: S.activityFailed, replaying: !!away || S.mode !== "live",
+      privateNumbers: privateGlobe() || wrap.classList.contains("nofig") });
+    $("#live-activity").hidden ||= !loadActivity;
   }
   // Set while a past day is on screen (see "replaying a day"): that day's name and the live picture it replaced.
   let away = null;
@@ -184,7 +193,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   const celebrationHost = {
     root: wrap,
     // Only what is on screen: panels the privacy setting removed are never touched, so never brought back.
-    panels: () => [...root.querySelectorAll("header .brand, header .top, .hero, .kpis .card, .week, .pace, .right, #chips, #ad-progress")].filter(onScreen),
+    panels: () => [...root.querySelectorAll("header .brand, header .top, .hero, .kpis .card, .week, .pace, .right, #chips, #ad-progress, #live-activity")].filter(onScreen),
     globe: { look: (v) => globe.look(v), dolly: (v) => globe.dolly(v), disc: () => globe.disc() || { x: innerWidth / 2, y: innerHeight / 2, r: Math.min(innerWidth, innerHeight) * 0.3 } },
   };
   // A celebration asked for from the preview button: `waiting` while its scene is being built, `playing` until it ends.
@@ -236,6 +245,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
 
   function refresh({ instant = false } = {}) {
     if (!S.ready || dead) return;
+    if (buildChips()) { renderList(); syncMarkers(); }
     const real = compute(), keys = real.keys;
     observeMilestones(real);
     // During a sequence the money figures show the picture from before its sale; counts and the list stay live.
@@ -406,11 +416,19 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     else globe.setHome(34, 14);
   }
 
+  let chipsSignature = "";
+  const visibleStores = () => activeGlobeStores(S.stores, S.activity, S.sourceMap, S.orders.values(), now(), !!away || S.mode !== "live");
   function buildChips() {
     const nav = $("#chips");
+    const visible = visibleStores();
+    const reset = S.filter !== "all" && (S.activity !== null || S.mode !== "live" || away) && !visible.some(s => s.key === S.filter);
+    if (reset) { S.filter = "all"; localStorage.setItem("revflow.globe.store", "all"); }
+    const signature = JSON.stringify(visible.map(s => [s.key, s.name]));
+    if (signature === chipsSignature) return reset;
+    chipsSignature = signature;
     nav.textContent = "";
-    S.stores.forEach((s, i) => { s.index = i; });
-    for (const s of [{ key: "all", name: "Todas", color: "#a9d9f9" }, ...S.stores]) {
+    visible.forEach((s, i) => { s.index = i; });
+    for (const s of [{ key: "all", name: "Todas", color: "#a9d9f9" }, ...visible]) {
       const b = el("button", "chip");
       b.type = "button"; b.dataset.k = s.key; b.style.setProperty("--c", s.color);
       b.title = s.key === "all" ? "Todas as lojas (0)" : s.index < 9 ? `Só esta loja (${s.index + 1})` : "Só esta loja";
@@ -418,6 +436,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
       b.onclick = () => setFilter(s.key);
       nav.append(b);
     }
+    return reset;
   }
   function setFilter(k) {
     if (k !== "all" && !S.byKey[k]) k = "all";
@@ -429,6 +448,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
   }
 
   function setLive() {
+    paintActivity();
     const p = $("#live");
     p.className = "pill " + (S.mode === "replay" ? "replay" : S.live ? "on" : "off");
     p.querySelector("b").textContent = S.mode === "replay" ? (away ? `REPETIÇÃO · ${dayShort(away.ymd)}` : "REPETIÇÃO") : S.live ? "AO VIVO" : "A LIGAR";
@@ -739,6 +759,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     $("#cur").textContent = sym(cur);
     $(".odo").classList.toggle("after", AFTER.has(cur));
     S.stores = d.stores; S.byKey = Object.fromEntries(d.stores.map((s) => [s.key, s]));
+    S.sourceMap = d.sourceMap ?? {};
     S.filter = d.sourceMap?.[S.filter] ?? S.filter;
     if (S.filter !== "all" && !S.byKey[S.filter]) S.filter = "all";
     paidUpsells.clear();
@@ -1013,6 +1034,30 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     on(document, "visibilitychange", readPacing);
     void readPacing();
   }
+  if (loadActivity) {
+    let pending = null;
+    const readActivity = async () => {
+      if (pending || dead || document.hidden || away || S.mode !== "live") return;
+      if (!navigator.onLine) { S.activityFailed = true; paintActivity(); return; }
+      const request = new AbortController(); pending = request;
+      try {
+        const stores = await loadActivity(AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]));
+        if (dead || request.signal.aborted) return;
+        S.activity = stores; S.activityFailed = false;
+      } catch { if (!dead && !request.signal.aborted) S.activityFailed = true; }
+      finally {
+        if (pending === request) pending = null;
+        if (!dead) { refresh(); paintActivity(); }
+      }
+    };
+    const pause = () => { pending?.abort(); pending = null; };
+    cleanups.push(pause);
+    every(readActivity, 30_000);
+    on(document, "visibilitychange", () => { if (document.hidden) pause(); else void readActivity(); });
+    on(window, "online", readActivity);
+    on(window, "offline", () => { pause(); S.activityFailed = true; paintActivity(); });
+    void readActivity();
+  }
   debug?.({ stage: revenueStage, hold, host: celebrationHost, get state() { return S; }, get globe() { return globe; }, compute, startReplay, stopReplay, root });
   paintSound(); paintNames(); setLive(); paintClock();
   on(window, REVENUE_SOUND_EVENT, paintSound);
@@ -1028,7 +1073,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, su
     const k = e.key.toLowerCase();
     if (k === "r") toggleReplay(); else if (k === "d") toggleDays();
     else if (k === "s") toggleSound(); else if (k === "f") fullscreen(); else if (k === "n") toggleNames(); else if (k === "t") rehearse();
-    else if (/^[0-9]$/.test(k) && S.ready) setFilter(k === "0" ? "all" : S.stores[Number(k) - 1]?.key || "all");
+    else if (/^[0-9]$/.test(k) && S.ready) setFilter(k === "0" ? "all" : visibleStores()[Number(k) - 1]?.key || "all");
   });
   let idleTimer = 0;
   const wake = () => { wrap.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = setTimeout(() => wrap.classList.add("idle"), 5000); };

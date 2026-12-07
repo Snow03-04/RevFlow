@@ -53,10 +53,20 @@ export const MARKUP = /* html */ `
     </section>
 
     <div id="slot">
+      <div id="globe-bottom">
       <section id="ad-progress" aria-label="Ad spend de hoje">
         <div class="ad-progress-head"><span id="ad-progress-label">Ad spend</span><span id="ad-progress-values"></span></div>
         <div id="ad-progress-track" role="img" aria-label="Gasto face à previsão diária"><div id="ad-progress-fill"></div></div>
       </section>
+      <section id="live-activity" aria-label="Atividade geral das lojas nos últimos 10 minutos">
+        <div class="activity-head"><span><i aria-hidden="true"></i>Live geral</span><span id="live-activity-status">a consultar</span></div>
+        <div class="activity-values">
+          <span><b id="live-carts">—</b> carrinho</span>
+          <span><b id="live-checkouts">—</b> checkout</span>
+          <span><b id="live-purchases">—</b> compras</span>
+        </div>
+      </section>
+      </div>
     </div>
 
     <nav id="chips" aria-label="Lojas"></nav>
