@@ -34,11 +34,12 @@ export function PnlDashboard({
       a.ratioProfit += m.ratioProfit;
       a.ratioSpend += m.ratioSpend;
       a.ratioCogs += m.ratioCogs;
+      a.ratioEuFees += m.ratioEuFees ?? 0;
       return a;
     },
-    { gross: 0, net: 0, profit: 0, adspend: 0, cogs: 0, euOrderFees: 0, ratioProfit: 0, ratioSpend: 0, ratioCogs: 0 },
+    { gross: 0, net: 0, profit: 0, adspend: 0, cogs: 0, euOrderFees: 0, ratioProfit: 0, ratioSpend: 0, ratioCogs: 0, ratioEuFees: 0 },
   );
-  const { marginPct, roas, cogImpactPct } = pnlRatios(totals.net, totals);
+  const { marginPct, roas, cogImpactPct, cogImpactWithEuFeesPct } = pnlRatios(totals.net, totals);
 
   const kpis = [
     { label: "Gross Revenue", value: money(totals.gross, currency) },
@@ -56,6 +57,7 @@ export function PnlDashboard({
     { label: "ROAS", value: mult(roas), cls: "text-primary" },
     { label: "Total Adspend", value: money(totals.adspend, currency) },
     { label: "COGS Impact", value: pct(cogImpactPct) },
+    { label: "COGS Impact c/ taxas UE", value: pct(cogImpactWithEuFeesPct) },
     { label: "Taxas UE", value: money(totals.euOrderFees, currency) },
   ];
 
@@ -86,6 +88,7 @@ export function PnlDashboard({
               <TableHead className="text-right">Margin</TableHead>
               <TableHead className="text-right">ROAS</TableHead>
               <TableHead className="text-right">COGS Impact</TableHead>
+              <TableHead className="text-right">COGS Impact c/ taxas UE</TableHead>
               <TableHead className="text-right">Taxas UE</TableHead>
             </TableRow>
           </TableHeader>
@@ -114,6 +117,9 @@ export function PnlDashboard({
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {pct(m.cogImpactPct)}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {pct(m.cogImpactWithEuFeesPct)}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{money(m.euOrderFees ?? 0, currency)}</TableCell>
                 </TableRow>

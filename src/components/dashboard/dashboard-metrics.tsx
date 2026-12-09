@@ -6,7 +6,7 @@ import { getDashboardStoreActivity } from "@/lib/dashboard/store-activity";
 import { dashboardRanges, lastNDays, todayYmd } from "@/lib/date";
 import { getGoogleScriptWarnings } from "@/lib/google/script-health";
 import type { NamedStore } from "@/lib/google/store-labels";
-import { cogsImpact } from "@/lib/profit";
+import { cogsImpact, cogsImpactWithEuFees } from "@/lib/profit";
 import { KpiCard, type MetricFormat } from "@/components/dashboard/kpi-card";
 import { CostBreakdown } from "@/components/dashboard/cost-breakdown";
 import { AdPlatformBreakdown } from "@/components/dashboard/ad-platform-breakdown";
@@ -148,7 +148,7 @@ export async function DashboardMetrics({
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-4 2xl:grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.2fr)]">
           {SECONDARY_KPIS.map((k) => (
             <KpiCard
               key={k.key}
@@ -165,6 +165,14 @@ export async function DashboardMetrics({
             value={cogsImpact(impact.productCost, impact.revenue)}
             format="percent"
             compact
+          />
+          {/* Seventh cell: fills the last row until all seven fit on one line, where its longer label gets a wider column. */}
+          <KpiCard
+            label="COGS Impact c/ taxas UE"
+            value={cogsImpactWithEuFees(impact.productCost, impact.euOrderFees, impact.revenue)}
+            format="percent"
+            compact
+            className="col-span-2 2xl:col-span-1"
           />
         </div>
 

@@ -150,3 +150,8 @@ export function round4(n: number): number {
 export function cogsImpact(cost: number, netRevenue: number): number | null {
   return netRevenue === 0 ? null : cost / netRevenue;
 }
+
+/** COGS Impact with the EU order fees added back to the merchandise COGS. */
+export function cogsImpactWithEuFees(cost: number, euOrderFees: number | null | undefined, netRevenue: number): number | null {
+  return cogsImpact(cost + (euOrderFees ?? 0), netRevenue);
+}

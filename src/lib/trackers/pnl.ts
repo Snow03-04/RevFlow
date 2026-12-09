@@ -1,11 +1,13 @@
-import { cogsImpact } from "@/lib/profit";
+import { cogsImpact, cogsImpactWithEuFees } from "@/lib/profit";
 import type { Tables } from "@/types/database";
 
 /** Financial rows may be stored totals or a read-only projection for one store. */
 export type PnlSheetDay = Pick<Tables<"pnl_days">,
   "year" | "month" | "day" | "gross_revenue" | "refunds" | "cogs" | "adspend_fb" | "adspend_google" | "orders" | "notes"> & { payment_fees?: number | null; payment_adjustment?: number; eu_order_fees?: number };
 
-export type PnlRatioAmounts = { ratioProfit: number; ratioSpend: number; ratioCogs: number };
+export type PnlRatioAmounts = { ratioProfit: number; ratioSpend: number; ratioCogs: number;
+  /** EU order fees on the same basis as ratioCogs, which leaves them out. */
+  ratioEuFees?: number };
 export type PnlParticipation = PnlRatioAmounts & {
   profit: number; agencyFeeFb: number; agencyFeeGoogle: number;
   agencyBasis?: {
@@ -22,6 +24,7 @@ export function pnlRatios(net: number, amounts: PnlRatioAmounts) {
   return {
     marginPct: net === 0 ? null : amounts.ratioProfit / net,
     cogImpactPct: cogsImpact(amounts.ratioCogs, net),
+    cogImpactWithEuFeesPct: cogsImpactWithEuFees(amounts.ratioCogs, amounts.ratioEuFees, net),
     roas: amounts.ratioSpend === 0 ? null : net / amounts.ratioSpend,
   };
 }
@@ -64,6 +67,7 @@ export interface PnlDayCalc extends PnlRatioAmounts {
   profit: number; // L = D - K
   marginPct: number | null; // M = L / D
   cogImpactPct: number | null; // N = E / D
+  cogImpactWithEuFeesPct: number | null; // (E + EU order fees) / D
   roas: number | null; // O = D / (F + G)
 }
 
@@ -92,6 +96,7 @@ export function calcPnlDay(i: PnlReportInput, f: PnlFees): PnlDayCalc {
     : profit;
   const ratioSpend = i.participation?.ratioSpend ?? i.adspendFb + i.adspendGoogle;
   const ratioCogs = i.participation?.ratioCogs ?? i.cogs - (i.euOrderFees ?? 0);
+  const ratioEuFees = i.participation?.ratioEuFees ?? i.euOrderFees ?? 0;
 
   return {
     netRevenue,
@@ -101,8 +106,8 @@ export function calcPnlDay(i: PnlReportInput, f: PnlFees): PnlDayCalc {
     transactionFee,
     totalCosts,
     profit,
-    ratioProfit, ratioSpend, ratioCogs,
-    ...pnlRatios(netRevenue, { ratioProfit, ratioSpend, ratioCogs }),
+    ratioProfit, ratioSpend, ratioCogs, ratioEuFees,
+    ...pnlRatios(netRevenue, { ratioProfit, ratioSpend, ratioCogs, ratioEuFees }),
   };
 }
 
@@ -151,6 +156,7 @@ export interface MonthSummary extends PnlRatioAmounts {
   adspend: number;
   cogs: number;
   cogImpactPct: number | null;
+  cogImpactWithEuFeesPct: number | null;
   marginPct: number | null;
   roas: number | null;
 }
@@ -167,7 +173,7 @@ export function summariseMonth(
   let adspend = 0;
   let cogs = 0;
   let euOrderFees = 0;
-  const ratios = { ratioProfit: 0, ratioSpend: 0, ratioCogs: 0 };
+  const ratios = { ratioProfit: 0, ratioSpend: 0, ratioCogs: 0, ratioEuFees: 0 };
   for (const r of rows) {
     const c = calcPnlDay(r, fees);
     gross += r.grossRevenue;
@@ -179,6 +185,7 @@ export function summariseMonth(
     ratios.ratioProfit += c.ratioProfit;
     ratios.ratioSpend += c.ratioSpend;
     ratios.ratioCogs += c.ratioCogs;
+    ratios.ratioEuFees += c.ratioEuFees ?? 0;
   }
   return {
     month,

@@ -40,10 +40,77 @@ test('FX projection, daily and monthly COG Impact exclude fees without changing 
   assert.equal(p.cogs,84);assert.equal(p.eu_order_fees,4);
   const input={grossRevenue:p.gross_revenue,refunds:p.refunds,cogs:p.cogs,euOrderFees:p.eu_order_fees,adspendFb:p.adspend_fb,adspendGoogle:0,orders:1};
   const day=calcPnlDay(input,fees());
-  assert.equal(day.profit,96);assert.equal(day.cogImpactPct,0.4);
+  assert.equal(day.profit,96);assert.equal(day.cogImpactPct,0.4);assert.equal(day.cogImpactWithEuFeesPct,0.42);
   const month=summariseMonth(10,[input],fees());
   assert.equal(month.cogs,80);assert.equal(month.euOrderFees,4);assert.equal(month.profit,96);assert.equal(month.cogImpactPct,0.4);
+  assert.equal(month.cogImpactWithEuFeesPct,0.42);
   assert.equal(calcPnlDay({...input,grossRevenue:0},fees()).cogImpactPct,null);
+  assert.equal(calcPnlDay({...input,grossRevenue:0},fees()).cogImpactWithEuFeesPct,null);
+  // Without EU fees both figures are the same.
+  assert.equal(calcPnlDay({...input,cogs:80,euOrderFees:undefined},fees()).cogImpactWithEuFeesPct,0.4);
+});
+
+test('COGS Impact with EU fees follows ownership like merchandise COGS, in whole-store and personal ratios',()=>{
+  const {projectParticipationDays}=require('../src/lib/trackers/pnl-projection.ts');
+  const {sheetShares,participationKey,personalRevenueKey}=require('../src/lib/dashboard/store-participation.ts');
+  for(const personal of [false,true]){
+    const metadata={[participationKey('s')]:50,[personalRevenueKey]:personal};
+    const {days:[p]}=projectParticipationDays([metric],[],new Map([['s',2]]),new Map([['s',sheetShares(metadata,'s')]]),Array(12).fill(fees()));
+    // Whole-store ratios keep the full costs; personal ratios halve costs and revenue alike.
+    assert.equal(p.participation.ratioCogs,personal?40:80);assert.equal(p.participation.ratioEuFees,personal?2:4);
+    const input={participation:p.participation,grossRevenue:p.gross_revenue,refunds:p.refunds,cogs:p.cogs,euOrderFees:p.eu_order_fees,adspendFb:p.adspend_fb,adspendGoogle:0,orders:p.orders};
+    const day=calcPnlDay(input,fees());
+    assert.equal(day.cogImpactPct,0.4,String(personal));assert.equal(day.cogImpactWithEuFeesPct,0.42,String(personal));
+    assert.equal(summariseMonth(10,[input],fees()).cogImpactWithEuFeesPct,0.42);
+  }
+});
+
+test('dashboard and P&L show COGS Impact with and without EU fees side by side',async(t)=>{
+  const React=require('react');
+  const {renderToStaticMarkup}=require('react-dom/server');
+  const {AppRouterContext}=require('next/dist/shared/lib/app-router-context.shared-runtime');
+  const {PnlSheet}=require('../src/components/trackers/pnl-sheet.tsx');
+  const {PnlDashboard}=require('../src/components/trackers/pnl-dashboard.tsx');
+  const [p]=projectPnlDays([metric],new Map([['s',2]]));
+  const sheet=renderToStaticMarkup(React.createElement(AppRouterContext.Provider,{value:{refresh(){}}},
+    React.createElement(PnlSheet,{year:2026,month:10,currency:'€',defaultFees:fees(),override:null,initialDays:[p],readOnly:true})));
+  const headers=[...sheet.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map(m=>m[1]);
+  assert.deepEqual(headers.slice(headers.indexOf('COG %'),headers.indexOf('COG %')+3),['COG %','COG % c/ UE','ROAS']);
+  const cells=row=>[...row.matchAll(/<td[^>]*>(?:<span[^>]*>)?([^<]*)/g)].map(m=>m[1]);
+  const at=headers.indexOf('COG %');
+  const dayRow=cells(sheet.slice(sheet.indexOf('23 · '),sheet.indexOf('24 · ')));
+  // The slice starts inside the date cell, so the remaining cells are one to the left.
+  assert.deepEqual(dayRow.slice(at-1,at+1),['40.0%','42.0%']);
+  const footer=cells(sheet.slice(sheet.indexOf('<tfoot>')));
+  assert.deepEqual(footer.slice(at,at+2),['40.0%','42.0%']);
+  assert.match(sheet,/o COG % não as conta e o COG % c\/ UE soma-as/);
+
+  const input={grossRevenue:p.gross_revenue,refunds:p.refunds,cogs:p.cogs,euOrderFees:p.eu_order_fees,adspendFb:p.adspend_fb,adspendGoogle:0,orders:1};
+  const months=[summariseMonth(10,[input],fees()),summariseMonth(11,[{...input,cogs:104,euOrderFees:4}],fees())];
+  const annual=renderToStaticMarkup(React.createElement(PnlDashboard,{months,currency:'€'}));
+  // Year: (80 + 100) / 400 without the fees, (84 + 104) / 400 with them.
+  assert.match(annual,/COGS Impact<\/p><p[^>]*>45\.0%<\/p>/);
+  assert.match(annual,/COGS Impact c\/ taxas UE<\/p><p[^>]*>47\.0%<\/p>/);
+  const monthCells=[...annual.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(m=>m[1]);
+  assert.deepEqual(monthCells.slice(monthCells.indexOf('Novembro')+6,monthCells.indexOf('Novembro')+9),['50.0%','52.0%','€4.00']);
+
+  const server=require('../src/lib/supabase/server.ts');
+  const report=require('../src/lib/dashboard/report.ts');
+  const {DashboardMetrics}=require('../src/components/dashboard/dashboard-metrics.tsx');
+  const {KpiCard}=require('../src/components/dashboard/kpi-card.tsx');
+  t.mock.method(server,'createClient',async()=>({}));
+  t.mock.method(require('../src/lib/google/billing.ts'),'googleOverspendTotal',async()=>0);
+  const kpis=node=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(kpis):node.type===KpiCard?[node]:kpis(node.props?.children);
+  const impact=async(current,totalCurrent)=>{
+    t.mock.method(report,'getParticipationReport',async()=>({comparison:{current,previous:{}},totalCurrent,series:[],googleEstimatedAmount:0,salesUnavailable:[]}));
+    const cards=kpis(await DashboardMetrics({userId:'u',storeRates:new Map(),currency:'EUR',tz:'UTC',period:'last7',showAdBreakdown:false}));
+    return cards.filter(card=>card.props.label.startsWith('COGS Impact')).map(card=>[card.props.label,card.props.value]);
+  };
+  const total={revenue:200,productCost:80,euOrderFees:4,profit:96};
+  assert.deepEqual(await impact(total,total),[['COGS Impact',0.4],['COGS Impact c/ taxas UE',0.42]]);
+  // A summary without a fee amount shows the same figure twice.
+  assert.deepEqual(await impact({revenue:200,productCost:80},{revenue:200,productCost:80}),[['COGS Impact',0.4],['COGS Impact c/ taxas UE',0.4]]);
+  assert.deepEqual(await impact({revenue:0,productCost:0},{revenue:0,productCost:0,euOrderFees:0}),[['COGS Impact',null],['COGS Impact c/ taxas UE',null]]);
 });
 
 test('participations scale fees like other expenses; whole-business COGS remain pure',()=>{

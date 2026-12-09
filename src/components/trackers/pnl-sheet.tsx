@@ -252,7 +252,7 @@ export function PnlSheet({
       paymentFee: 0, paymentAdjustment: 0,
       totalCosts: 0,
       profit: 0,
-      ratioProfit: 0, ratioSpend: 0, ratioCogs: 0,
+      ratioProfit: 0, ratioSpend: 0, ratioCogs: 0, ratioEuFees: 0,
     };
     rows.forEach((r, i) => {
       const c = computed[i];
@@ -273,6 +273,7 @@ export function PnlSheet({
       t.ratioProfit += c.ratioProfit;
       t.ratioSpend += c.ratioSpend;
       t.ratioCogs += c.ratioCogs;
+      t.ratioEuFees += c.ratioEuFees ?? 0;
     });
     return { ...t, ...pnlRatios(t.netRevenue, t) };
   }, [rows, computed, googleEstimates]);
@@ -352,9 +353,9 @@ export function PnlSheet({
 
       <p className="text-xs text-muted-foreground">{personal
         ? "O lucro soma a tua parte do lucro líquido de cada loja. Os gastos mostram a tua parte das despesas e da publicidade."
-        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS e ficam fora do COGS Impact. <a href={`/cogs-audit${storeId ? `?store=${storeId}` : ""}`} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
+        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS: o COG % não as conta e o COG % c/ UE soma-as. <a href={`/cogs-audit${storeId ? `?store=${storeId}` : ""}`} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
       <div className="max-h-[72vh] overflow-auto rounded-xl border border-border scrollbar-thin">
-        <table className="w-full min-w-[1100px] border-collapse text-xs">
+        <table className="w-full min-w-[1180px] border-collapse text-xs">
           <thead>
             <tr className="border-b border-border text-[11px] uppercase tracking-wide text-muted-foreground [&>th]:sticky [&>th]:top-0 [&>th]:z-20 [&>th]:bg-card">
               <th className="sticky left-0 top-0 z-30 bg-card px-2 py-2 text-left">Date</th>
@@ -373,7 +374,8 @@ export function PnlSheet({
               <th className="px-2 py-2 text-right">Total Costs</th>
               <th className="border-l border-border/60 px-2 py-2 text-right">Profit</th>
               <th className="px-2 py-2 text-right">Margin</th>
-              <th className="px-2 py-2 text-right">COG %</th>
+              <th className="px-2 py-2 text-right" title="COGS ÷ receita líquida, sem as taxas UE">COG %</th>
+              <th className="px-2 py-2 text-right" title="(COGS + taxas UE) ÷ receita líquida">COG % c/ UE</th>
               <th className="px-2 py-2 text-right text-primary">ROAS</th>
               <th className="px-2 py-2 text-right">Cumul.</th>
               {!readOnly && <th className="border-l border-border/60 px-2 py-2 text-left text-sky-400">Notes</th>}
@@ -421,6 +423,7 @@ export function PnlSheet({
                   <td className={cn("border-l border-border/60 px-2 py-1 text-right font-medium tabular-nums whitespace-nowrap", bandText[band])}>{money(c.profit, C)}</td>
                   <td className={cn("px-2 py-1 text-right tabular-nums whitespace-nowrap", bandText[band])}>{pct(c.marginPct)}</td>
                   <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-muted-foreground">{pct(c.cogImpactPct)}</td>
+                  <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-muted-foreground">{pct(c.cogImpactWithEuFeesPct)}</td>
                   <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-primary">{mult(c.roas)}</td>
                   <td
                     className={cn(
@@ -469,6 +472,7 @@ export function PnlSheet({
               </td>
               <td className={cn("px-2 py-2 text-right tabular-nums", bandText[marginBand(totals.marginPct)])}>{pct(totals.marginPct)}</td>
               <td className="px-2 py-2 text-right tabular-nums text-muted-foreground">{pct(totals.cogImpactPct)}</td>
+              <td className="px-2 py-2 text-right tabular-nums text-muted-foreground">{pct(totals.cogImpactWithEuFeesPct)}</td>
               <td className="px-2 py-2 text-right tabular-nums text-primary">{mult(totals.roas)}</td>
               <td
                 className={cn(
