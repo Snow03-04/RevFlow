@@ -65,7 +65,7 @@ test('COGS Impact with EU fees follows ownership like merchandise COGS, in whole
   }
 });
 
-test('dashboard and P&L show COGS Impact with and without EU fees side by side',async(t)=>{
+test('dashboard and P&L show COGS Impact with and without EU fees together',async(t)=>{
   const React=require('react');
   const {renderToStaticMarkup}=require('react-dom/server');
   const {AppRouterContext}=require('next/dist/shared/lib/app-router-context.shared-runtime');
@@ -104,13 +104,19 @@ test('dashboard and P&L show COGS Impact with and without EU fees side by side',
   const impact=async(current,totalCurrent)=>{
     t.mock.method(report,'getParticipationReport',async()=>({comparison:{current,previous:{}},totalCurrent,series:[],googleEstimatedAmount:0,salesUnavailable:[]}));
     const cards=kpis(await DashboardMetrics({userId:'u',storeRates:new Map(),currency:'EUR',tz:'UTC',period:'last7',showAdBreakdown:false}));
-    return cards.filter(card=>card.props.label.startsWith('COGS Impact')).map(card=>[card.props.label,card.props.value]);
+    // Both figures live in the one COGS Impact card; the strip keeps its six cells.
+    assert.equal(cards.length,6);
+    const card=cards.filter(card=>card.props.label.startsWith('COGS Impact'));
+    assert.equal(card.length,1);
+    // What is on screen: every animated number also carries a screen-reader copy.
+    const shown=renderToStaticMarkup(card[0]).replace(/<span class="sr-only">[^<]*<\/span>/g,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+    return [card[0].props.label,card[0].props.value,card[0].props.secondary.label,card[0].props.secondary.value,shown];
   };
   const total={revenue:200,productCost:80,euOrderFees:4,profit:96};
-  assert.deepEqual(await impact(total,total),[['COGS Impact',0.4],['COGS Impact c/ taxas UE',0.42]]);
+  assert.deepEqual(await impact(total,total),['COGS Impact',0.4,'c/ taxas UE',0.42,'COGS Impact 40.0% 42.0% c/ taxas UE']);
   // A summary without a fee amount shows the same figure twice.
-  assert.deepEqual(await impact({revenue:200,productCost:80},{revenue:200,productCost:80}),[['COGS Impact',0.4],['COGS Impact c/ taxas UE',0.4]]);
-  assert.deepEqual(await impact({revenue:0,productCost:0},{revenue:0,productCost:0,euOrderFees:0}),[['COGS Impact',null],['COGS Impact c/ taxas UE',null]]);
+  assert.deepEqual(await impact({revenue:200,productCost:80},{revenue:200,productCost:80}),['COGS Impact',0.4,'c/ taxas UE',0.4,'COGS Impact 40.0% 40.0% c/ taxas UE']);
+  assert.deepEqual(await impact({revenue:0,productCost:0},{revenue:0,productCost:0,euOrderFees:0}),['COGS Impact',null,'c/ taxas UE',null,'COGS Impact — — c/ taxas UE']);
 });
 
 test('participations scale fees like other expenses; whole-business COGS remain pure',()=>{

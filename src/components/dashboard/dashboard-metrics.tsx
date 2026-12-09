@@ -148,7 +148,7 @@ export async function DashboardMetrics({
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-4 2xl:grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.2fr)]">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-3 xl:grid-cols-6">
           {SECONDARY_KPIS.map((k) => (
             <KpiCard
               key={k.key}
@@ -163,16 +163,9 @@ export async function DashboardMetrics({
           <KpiCard
             label="COGS Impact"
             value={cogsImpact(impact.productCost, impact.revenue)}
+            secondary={{ label: "c/ taxas UE", value: cogsImpactWithEuFees(impact.productCost, impact.euOrderFees, impact.revenue) }}
             format="percent"
             compact
-          />
-          {/* Seventh cell: fills the last row until all seven fit on one line, where its longer label gets a wider column. */}
-          <KpiCard
-            label="COGS Impact c/ taxas UE"
-            value={cogsImpactWithEuFees(impact.productCost, impact.euOrderFees, impact.revenue)}
-            format="percent"
-            compact
-            className="col-span-2 2xl:col-span-1"
           />
         </div>
 
