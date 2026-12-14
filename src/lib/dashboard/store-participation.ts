@@ -28,6 +28,11 @@ export function expenseParticipationKey(storeId: string) {
   return `dashboard_expense_participation_${storeId}`;
 }
 
+// An explicit agreement, independent of who pays the advertising invoice.
+export function profitBeforeAdsKey(storeId: string) {
+  return `dashboard_profit_before_ads_${storeId}`;
+}
+
 /** Missing expense overrides inherit profit; missing ad overrides inherit expenses. */
 export function readParticipationOverride(metadata: Record<string, unknown>, key: string): number | null {
   const parsed = participationSchema.safeParse(metadata[key]);
@@ -36,26 +41,36 @@ export function readParticipationOverride(metadata: Record<string, unknown>, key
 
 export type ParticipationStore = {
   id: string; name: string; percentage: number; expenseOverride: number | null; adSpendOverride: number | null;
+  profitBeforeAds?: boolean;
 };
 
 export function readStoreParticipation(metadata: Record<string, unknown>, storeId: string) {
+  const adSpendOverride = readParticipationOverride(metadata, adSpendParticipationKey(storeId));
   return {
     percentage: readParticipation(metadata, storeId),
     expenseOverride: readParticipationOverride(metadata, expenseParticipationKey(storeId)),
-    adSpendOverride: readParticipationOverride(metadata, adSpendParticipationKey(storeId)),
+    adSpendOverride,
+    profitBeforeAds: adSpendOverride === 0 && metadata[profitBeforeAdsKey(storeId)] === true,
   };
 }
 
-export const fullShares = { profit: 1, expenses: 1, ads: 1, revenue: 1, personalRatios: false };
-export type StoreShares = typeof fullShares;
+export type StoreShares = {
+  profit: number; expenses: number; ads: number; revenue: number; personalRatios: boolean; profitBeforeAds?: boolean;
+};
+export const fullShares: StoreShares = { profit: 1, expenses: 1, ads: 1, revenue: 1, personalRatios: false };
+
+/** Add back only media spend. Fees, refunds and all other costs stay in the profit base. */
+export function sharedProfit(netProfit: number, spend: number, fraction: number, beforeAds = false) {
+  return (beforeAds ? netProfit + spend : netProfit) * fraction;
+}
 
 export function sheetShares(metadata: Record<string, unknown>, storeId: string, selectedStore?: string): StoreShares {
   if (selectedStore && selectedStore !== "all") return fullShares;
-  const { percentage, expenseOverride, adSpendOverride } = readStoreParticipation(metadata, storeId);
+  const { percentage, expenseOverride, adSpendOverride, profitBeforeAds } = readStoreParticipation(metadata, storeId);
   const expenses = expenseOverride ?? percentage;
   const personalRatios = usesPersonalRevenue(metadata);
   return { profit: percentage / 100, expenses: expenses / 100, ads: (adSpendOverride ?? expenses) / 100,
-    revenue: personalRatios ? percentage / 100 : 1, personalRatios };
+    revenue: personalRatios ? percentage / 100 : 1, personalRatios, profitBeforeAds };
 }
 
 /** Multiply after FX, before aggregation; selecting one store always shows 100%. */

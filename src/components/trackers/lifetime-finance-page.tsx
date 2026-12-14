@@ -27,7 +27,8 @@ export function LifetimeFinancePage({ data, filtered }: { data: Data; filtered: 
   const profitColor = (profit: number) => profit < 0 ? "text-red-400" : profit > 0 ? "text-emerald-400" : "text-foreground";
   const cards = [
     { label: "Faturação", value: value(total.revenue), color: "text-primary", note: "Antes de reembolsos · inclui portes" },
-    { label: "Lucro", value: value(total.profit), color: profitColor(total.profit), note: total.googleEstimate ? "Provisório · inclui gastos por confirmar" : "Após custos e taxas da P&L" },
+    { label: data.personalProfit != null ? "Lucro das lojas" : "Lucro", value: value(total.profit), color: profitColor(total.profit), note: total.googleEstimate ? "Provisório · inclui gastos por confirmar" : "Após custos e taxas da P&L" },
+    ...(data.personalProfit != null ? [{ label: "O meu lucro", value: value(data.personalProfit), color: profitColor(data.personalProfit), note: "Com as participações de cada loja" }] : []),
     { label: "Margem de lucro", value: ratio(total.margin, "%", 100), note: "Sobre a faturação líquida" },
     { label: "ROAS", value: ratio(total.roas, "×"), note: "Faturação líquida / anúncios" },
     { label: "Ad spend", value: value(total.adSpend), note: "Meta + Google" },

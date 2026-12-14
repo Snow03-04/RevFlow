@@ -70,6 +70,9 @@ function ParticipationRow({ store }: { store: ParticipationStore }) {
     className="rounded-lg border border-border bg-background/50 p-3">
     <fieldset disabled={saving} className="min-w-0 space-y-3">
       <legend className="text-sm font-medium">{store.name}</legend>
+      {store.profitBeforeAds && adSpendOverride === 0 && (
+        <p className="text-xs text-muted-foreground">A tua parte do lucro é calculada antes de descontar a publicidade.</p>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <PercentageInput label="Lucro líquido que recebo" value={profit} onChange={setProfit} />
         <PercentageInput label="Despesas que pago" value={expenses} placeholder={profit} onChange={setExpenses} />
@@ -112,7 +115,9 @@ export function StoreParticipation({ stores, personalRevenue }: { stores: Partic
     <div>
       <h3 className="text-sm font-medium">A minha participação</h3>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-        O lucro é repartido depois de descontar todos os custos da loja. A percentagem das despesas indica quanto pagas.
+        {stores.some(s => s.profitBeforeAds)
+          ? "Nas lojas assinaladas, a publicidade fica fora do cálculo da tua parte do lucro."
+          : "O lucro é repartido depois de descontar todos os custos da loja."} A percentagem das despesas indica quanto pagas.
         Deixa-a em branco para acompanhar a percentagem do lucro.
       </p>
       <p className="mt-2 text-xs text-muted-foreground">Aplica-se a todos os períodos em “Todas as lojas”. Ao abrir uma loja, vês os totais.</p>

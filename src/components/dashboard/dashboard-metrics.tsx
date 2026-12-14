@@ -68,6 +68,7 @@ export async function DashboardMetrics({
   personalRevenue = false,
   expensePercentages = storePercentages,
   adSpendPercentages = expensePercentages,
+  profitBeforeAdsStores,
   overviewStores = [],
   groups = [],
 }: {
@@ -86,6 +87,7 @@ export async function DashboardMetrics({
   personalRevenue?: boolean;
   expensePercentages?: Map<string, number>;
   adSpendPercentages?: Map<string, number>;
+  profitBeforeAdsStores?: ReadonlySet<string>;
   overviewStores?: OverviewStore[];
   groups?: StoreGroup[];
 }) {
@@ -100,7 +102,7 @@ export async function DashboardMetrics({
   // independent of the selected financial period.
   const [report, googleWarnings, googleOverspend, activity] = await Promise.all([
     getParticipationReport(supabase, userId, { stores: googleScriptStores, rates: storeRates,
-      percentages: storePercentages, expensePercentages, adSpendPercentages, personalRevenue, current, previous, chart: chartRange, storeId, includeStores: overviewStores.length > 0, groups }),
+      percentages: storePercentages, expensePercentages, adSpendPercentages, profitBeforeAdsStores, personalRevenue, current, previous, chart: chartRange, storeId, includeStores: overviewStores.length > 0, groups }),
     getGoogleScriptWarnings(supabase, userId, googleScriptStores, current, todayYmd(tz), overviewStores.length ? undefined : storeId, googleAccountMetadata),
     storeId ? Promise.all(reportingSourceIds(storeId, groups).map(id => googleOverspendTotal(supabase, userId, current, currency, id, adSpendPercentages))).then(values => values.reduce((a, b) => a + b, 0))
       : googleOverspendTotal(supabase, userId, current, currency, undefined, adSpendPercentages),

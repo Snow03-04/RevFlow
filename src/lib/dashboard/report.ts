@@ -9,7 +9,7 @@ import { summarize } from "@/lib/metrics";
 import { metricsRows, scaleRow, type DailyPoint } from "@/lib/queries";
 import { getGoogleSpendEstimates, includeGoogleEstimate, googleEstimateTotal, type GoogleSpendEstimate } from "@/lib/google/spend-estimates";
 import type { NamedStore } from "@/lib/google/store-labels";
-import { participationRates } from "./store-participation";
+import { participationRates, sharedProfit } from "./store-participation";
 import { round2 } from "@/lib/profit";
 import { groupReportingStores, reportingSourceIds, type StoreGroup } from "@/lib/reporting-stores";
 
@@ -37,8 +37,9 @@ function dashboardSummary(total: MetricsSummary, personal: MetricsSummary, perso
     paymentFees: personal.paymentFees, paymentAdjustment: personal.paymentAdjustment };
 }
 
-export function buildParticipationReport({ rows, estimates, rates, percentages, expensePercentages = new Map(), adSpendPercentages = new Map(), current, previous, chart, storeId, personalRevenue = false, sales = [], groups = [] }: {
+export function buildParticipationReport({ rows, estimates, rates, percentages, expensePercentages = new Map(), adSpendPercentages = new Map(), profitBeforeAdsStores, current, previous, chart, storeId, personalRevenue = false, sales = [], groups = [] }: {
   rows: Row[]; sales?: SalesDay[]; estimates: GoogleSpendEstimate[]; rates: Map<string, number>; percentages: Map<string, number>;
+  profitBeforeAdsStores?: ReadonlySet<string>;
   expensePercentages?: Map<string, number>; adSpendPercentages?: Map<string, number>;
   current: DateRange; previous: DateRange; chart: DateRange; storeId?: string; personalRevenue?: boolean; groups?: StoreGroup[];
 }) {
@@ -50,6 +51,7 @@ export function buildParticipationReport({ rows, estimates, rates, percentages, 
   const adShares = participationRates(new Map(), adSpendPercentages, storeId);
   const expenseShare = (id: string) => expenseShares.get(id) ?? profitShares.get(id) ?? 1;
   const adShare = (id: string) => adShares.get(id) ?? expenseShare(id);
+  const beforeAds = (id: string) => !storeId && adShare(id) === 0 && profitBeforeAdsStores?.has(id) === true;
   const personalRows = totalRows.map((row) => {
     const id = row.shopify_connection_id ?? "";
     const personal = scaleRow(row, expenseShare(id));
@@ -60,11 +62,13 @@ export function buildParticipationReport({ rows, estimates, rates, percentages, 
     const manual = Number(row.manual_adjustment ?? 0) * (rates.get(id) ?? 1);
     return { ...personal, revenue: row.revenue * profitShare, gross_revenue: row.gross_revenue * profitShare,
       refunds: row.refunds * profitShare, ad_spend: row.ad_spend * ads, ad_spend_meta: row.ad_spend_meta * ads,
-      ad_spend_google: row.ad_spend_google * ads, profit: row.profit * profitShare + manual * (1 - profitShare) };
+      ad_spend_google: row.ad_spend_google * ads,
+      profit: sharedProfit(row.profit, row.ad_spend, profitShare, beforeAds(id)) + manual * (1 - profitShare) };
   });
   const totalEstimates = estimates.filter((row) => !selected || selected.has(row.storeId));
   const personalEstimates = totalEstimates.map((row) => ({ ...row, amount: row.amount * adShare(row.storeId) }));
-  const profitEstimates = totalEstimates.map((row) => ({ ...row, amount: row.amount * (profitShares.get(row.storeId) ?? 1) }));
+  const profitEstimates = totalEstimates.filter(row => !beforeAds(row.storeId))
+    .map((row) => ({ ...row, amount: row.amount * (profitShares.get(row.storeId) ?? 1) }));
   const personalSummary = (rows: Row[], range: DateRange) => includeGoogleEstimate(
     summarize(rows), googleEstimateTotal(personalEstimates, range), googleEstimateTotal(profitEstimates, range));
   const inRange = (date: string, range: DateRange) => date >= range.from && date <= range.to;
@@ -92,6 +96,7 @@ export function buildParticipationReport({ rows, estimates, rates, percentages, 
 
 export async function getParticipationReport(db: SupabaseClient<Database>, userId: string, options: {
   stores: NamedStore[]; rates: Map<string, number>; percentages: Map<string, number>;
+  profitBeforeAdsStores?: ReadonlySet<string>;
   expensePercentages?: Map<string, number>; adSpendPercentages?: Map<string, number>;
   current: DateRange; previous: DateRange; chart: DateRange; storeId?: string;
   includeStores?: boolean; personalRevenue?: boolean; groups?: StoreGroup[];

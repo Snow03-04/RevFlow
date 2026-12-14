@@ -2,7 +2,7 @@ import type { DateRange } from "@/types";
 import type { PnlFees } from "./pnl";
 import type { TrackerOrderSales } from "./sales";
 import { collectionOrderShare } from "./collection-sales";
-import { fullShares, type StoreShares } from "@/lib/dashboard/store-participation";
+import { fullShares, sharedProfit, type StoreShares } from "@/lib/dashboard/store-participation";
 
 export type GeneralCampaign = {
   key: string; platform: "meta" | "google"; name: string; storeId: string | null;
@@ -89,7 +89,7 @@ export function summariseGeneralSheet(days: GeneralDay[], salesKnown: boolean, f
   const profit = salesKnown && spend != null ? revenue - cogs - payments - agency - spend + adjustment : null;
   const contribution = revenue - cogs - payments + adjustment;
   const displayedRevenue = revenue * share.revenue;
-  const displayedProfit = profit == null ? null : profit * share.profit;
+  const displayedProfit = profit == null || spend == null ? null : sharedProfit(profit, spend, share.profit, share.profitBeforeAds);
   const ratioProfit = share.personalRatios ? displayedProfit : profit;
   const ratioSpend = spend == null ? null : spend * (share.personalRatios ? share.ads : 1);
   return {

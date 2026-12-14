@@ -146,6 +146,7 @@ export default async function DashboardPage({
             personalRevenue={personalRevenue}
             expensePercentages={expensePercentages}
             adSpendPercentages={adSpendPercentages}
+            profitBeforeAdsStores={new Set(sourceShares.filter(s => s.profitBeforeAds).map(s => s.id))}
             overviewStores={reportingStores.map((store) => ({ id: store.id, domain: store.sourceIds.length > 1 ? `${store.sourceIds.length} lojas Shopify` : store.shop_domain, status: store.status,
               name: (store.status === "revoked" ? readStoreHistory(user.user_metadata ?? {}, store.id)?.periods.at(-1)?.name : null)
                 || store.shop_name || store.shop_domain }))}

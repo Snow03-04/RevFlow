@@ -8,7 +8,7 @@ import { round2 } from "@/lib/profit";
 import { selectAllByUser } from "@/lib/supabase/paginate";
 import { getGoogleSpendEstimates, type GoogleSpendEstimate } from "@/lib/google/spend-estimates";
 import type { NamedStore } from "@/lib/google/store-labels";
-import { fullShares, type StoreShares } from "@/lib/dashboard/store-participation";
+import { fullShares, sharedProfit, type StoreShares } from "@/lib/dashboard/store-participation";
 import { calcPnlDay, type PnlFees, type PnlSheetDay, type PnlReportDay } from "./pnl";
 
 type PnlMetric = Pick<Tables<"daily_metrics">, "date" | "shopify_connection_id" | "gross_revenue" |
@@ -117,10 +117,11 @@ export function projectParticipationDays(metrics: PnlMetric[], estimates: Google
     row.adspend_fb += adspendFb * share.ads;
     row.adspend_google += bookedGoogle * share.ads;
     const p = row.participation ??= { profit: 0, agencyFeeFb: 0, agencyFeeGoogle: 0, ratioProfit: 0, ratioSpend: 0, ratioCogs: 0, ratioEuFees: 0 };
-    p.profit += calc.profit * share.profit;
+    const personalProfit = sharedProfit(calc.profit, calc.ratioSpend, share.profit, share.profitBeforeAds);
+    p.profit += personalProfit;
     p.agencyFeeFb += calc.agencyFeeFb * share.expenses;
     p.agencyFeeGoogle += calc.agencyFeeGoogle * share.expenses;
-    p.ratioProfit += calc.profit * (share.personalRatios ? share.profit : 1);
+    p.ratioProfit += share.personalRatios ? personalProfit : calc.profit;
     p.ratioSpend += calc.ratioSpend * (share.personalRatios ? share.ads : 1);
     p.ratioCogs += calc.ratioCogs * (share.personalRatios ? share.expenses : 1);
     p.ratioEuFees = (p.ratioEuFees ?? 0) + (calc.ratioEuFees ?? 0) * (share.personalRatios ? share.expenses : 1);

@@ -5,6 +5,8 @@ import { selectAllByUser } from "@/lib/supabase/paginate";
 import { getStoreFxRates } from "@/lib/queries";
 import { getGoogleSpendEstimates } from "@/lib/google/spend-estimates";
 import { todayYmd } from "@/lib/date";
+import { sharedProfit, sheetShares } from "@/lib/dashboard/store-participation";
+import { readStoreGroups, reportingStoreId } from "@/lib/reporting-stores";
 import { getPnlSettings } from "./queries";
 import { buildLifetimeReport, lifetimeFees, readStoreHistory, type LifetimeMetric, type LifetimeStore, type StoreHistory } from "./lifetime";
 
@@ -31,6 +33,15 @@ export async function getLifetimeData(db: SupabaseClient<Database>, userId: stri
   // Date range deliberately has no base-year or trailing-90-day restriction.
   const estimates = await getGoogleSpendEstimates(db, userId, allStores, { from: "1900-01-01", to: today }, rates, storeId);
   const report = buildLifetimeReport({ stores, histories, metrics, rates, feesForDate: lifetimeFees(pnl, overrides), today, estimates });
-  return { ...report, stores, histories: Object.fromEntries(histories), currency, timezone, today,
+  const groups = readStoreGroups(metadata, allStores.map(s => s.id));
+  const shares = new Map(stores.map(s => [s.id, sheetShares(metadata, reportingStoreId(s.id, groups), storeId)]));
+  // Keep the full business result and its ratios intact alongside the personal amount.
+  const personalProfit = [...shares.values()].some(s => s.profitBeforeAds)
+    ? report.rows.reduce((sum, row) => {
+        const share = shares.get(row.storeId)!;
+        return sum + sharedProfit(row.profit, row.adSpend, share.profit, share.profitBeforeAds);
+      }, 0)
+    : null;
+  return { ...report, personalProfit, stores, histories: Object.fromEntries(histories), currency, timezone, today,
     invalidStore: !!storeId && !stores.length };
 }

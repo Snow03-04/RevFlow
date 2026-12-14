@@ -24,6 +24,46 @@ function report(extra = {}) {
     percentages: new Map([[a, 50], [b, 25]]), current, previous, chart: { from: previous.from, to: "2026-10-02" }, ...extra });
 }
 
+test("profit before ads is opt-in per store, after FX and other costs, including estimates and history", () => {
+  const { buildStoreOverview } = require("../src/lib/dashboard/report.ts");
+  const opts = { rows: [row(a, 1, { profit: 141.21 }), row(b, 1, { profit: -8367, ad_spend: 14685 }),
+      row(b, 1, { date: previous.from, profit: -2000, ad_spend: 5000, manual_adjustment: 500 })],
+    rates: new Map([[b, .01]]), percentages: new Map([[b, 50]]), adSpendPercentages: new Map([[b, 0]]),
+    profitBeforeAdsStores: new Set([b]), current, previous, chart: { from: previous.from, to: current.to },
+    estimates: [{ storeId: b, date: previous.from, amount: 25 }] };
+  const result = report(opts);
+  assert.equal(result.comparison.current.profit, 172.8);
+  assert.equal(result.totalCurrent.profit, 57.54);
+  assert.equal(result.comparison.previous.profit, 17.5);
+  assert.deepEqual(result.series.map(p => p.profit), [17.5, 172.8]);
+  assert.equal(report({ ...opts, storeId: b }).comparison.current.profit, -83.67);
+  assert.equal(report({ ...opts, storeId: b }).comparison.previous.profit, -45);
+  assert.equal(report({ ...opts, profitBeforeAdsStores: undefined }).comparison.previous.profit, -20);
+  const cards = buildStoreOverview({ ...opts, stores: [{id:a}, {id:b}] });
+  assert.equal(cards.stores.find(s => s.storeId === b).current.profit, 31.59);
+  assert.equal(cards.stores.find(s => s.storeId === a).current.profit, 141.21);
+});
+
+test("P&L and collections keep fees and exclude only opted-in media spend", () => {
+  const { profitBeforeAdsKey, sheetShares } = require("../src/lib/dashboard/store-participation.ts");
+  const { projectParticipationDays } = require("../src/lib/trackers/pnl-projection.ts");
+  const { summariseGeneralSheet } = require("../src/lib/trackers/general-sheet.ts");
+  const data = { [profitBeforeAdsKey(b)]: true, [participationKey(b)]: 50, [adSpendParticipationKey(b)]: 0 };
+  const share = sheetShares(data, b);
+  assert.equal(share.profitBeforeAds, true);
+  assert.ok(!sheetShares(data, a).profitBeforeAds);
+  assert.ok(!sheetShares(data, b, b).profitBeforeAds);
+  assert.ok(!sheetShares({ ...data, [adSpendParticipationKey(b)]: 25 }, b).profitBeforeAds);
+  const fees = { feeGoogle: .1, feeFb: 0, paymentPct: 0, txFee: 0 };
+  const m = row(b, 1, { shipping_revenue: 0 });
+  const projection = projectParticipationDays([m], [{storeId:b, date:current.from, amount:20}], new Map(),
+    new Map([[b,share]]), Array(12).fill(fees));
+  assert.equal(projection.days[0].participation.profit, (1000-300-30-10-10)/2);
+  const day = { date: current.from, orders:1, units:1, grossRevenue:1100, refunds:100, cogs:300,
+    paymentAdjustment:-10, feeOrders:1, googleSpend:100, metaSpend:120 };
+  assert.equal(summariseGeneralSheet([day],true,()=>fees,share).profit,340);
+});
+
 test("different store shares weight every cost after FX, while revenue, counts and performance stay at full scale", () => {
   const r = report(), totals = r.comparison.current;
   assert.equal(totals.revenue, 2000);
