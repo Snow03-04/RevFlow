@@ -33,6 +33,11 @@ export function profitBeforeAdsKey(storeId: string) {
   return `dashboard_profit_before_ads_${storeId}`;
 }
 
+/** Only explicitly agreed profit-only shares have a zero floor. */
+export function positiveProfitKey(storeId: string) {
+  return `dashboard_positive_profit_only_${storeId}`;
+}
+
 /** Missing expense overrides inherit profit; missing ad overrides inherit expenses. */
 export function readParticipationOverride(metadata: Record<string, unknown>, key: string): number | null {
   const parsed = participationSchema.safeParse(metadata[key]);
@@ -42,35 +47,50 @@ export function readParticipationOverride(metadata: Record<string, unknown>, key
 export type ParticipationStore = {
   id: string; name: string; percentage: number; expenseOverride: number | null; adSpendOverride: number | null;
   profitBeforeAds?: boolean;
+  positiveOnly?: boolean;
 };
 
 export function readStoreParticipation(metadata: Record<string, unknown>, storeId: string) {
   const adSpendOverride = readParticipationOverride(metadata, adSpendParticipationKey(storeId));
+  const percentage = readParticipation(metadata, storeId);
+  const expenseOverride = readParticipationOverride(metadata, expenseParticipationKey(storeId));
+  const positiveOnly = percentage > 0 && percentage < 100 && (adSpendOverride ?? expenseOverride) === 0 &&
+    metadata[positiveProfitKey(storeId)] === true;
   return {
-    percentage: readParticipation(metadata, storeId),
-    expenseOverride: readParticipationOverride(metadata, expenseParticipationKey(storeId)),
+    percentage,
+    positiveOnly, expenseOverride,
     adSpendOverride,
-    profitBeforeAds: adSpendOverride === 0 && metadata[profitBeforeAdsKey(storeId)] === true,
+    profitBeforeAds: !positiveOnly && adSpendOverride === 0 && metadata[profitBeforeAdsKey(storeId)] === true,
   };
 }
 
 export type StoreShares = {
   profit: number; expenses: number; ads: number; revenue: number; personalRatios: boolean; profitBeforeAds?: boolean;
+  positiveOnly?: boolean;
+  reportingId?: string;
 };
 export const fullShares: StoreShares = { profit: 1, expenses: 1, ads: 1, revenue: 1, personalRatios: false };
 
 /** Add back only media spend. Fees, refunds and all other costs stay in the profit base. */
-export function sharedProfit(netProfit: number, spend: number, fraction: number, beforeAds = false) {
+export function sharedProfit(netProfit: number, spend: number, fraction: number, beforeAds = false, positiveOnly = false) {
+  if (positiveOnly) return Math.max(0, netProfit) * fraction;
   return (beforeAds ? netProfit + spend : netProfit) * fraction;
+}
+
+/** A period earns the change in entitlement, never a share of the losses.
+ * A standalone live day uses zero as its opening balance. */
+export function profitShareChange(opening: number, change: number, fraction: number) {
+  return (Math.max(0, opening + change) - Math.max(0, opening)) * fraction;
 }
 
 export function sheetShares(metadata: Record<string, unknown>, storeId: string, selectedStore?: string): StoreShares {
   if (selectedStore && selectedStore !== "all") return fullShares;
-  const { percentage, expenseOverride, adSpendOverride, profitBeforeAds } = readStoreParticipation(metadata, storeId);
+  const { percentage, expenseOverride, adSpendOverride, profitBeforeAds, positiveOnly } = readStoreParticipation(metadata, storeId);
   const expenses = expenseOverride ?? percentage;
   const personalRatios = usesPersonalRevenue(metadata);
   return { profit: percentage / 100, expenses: expenses / 100, ads: (adSpendOverride ?? expenses) / 100,
-    revenue: personalRatios ? percentage / 100 : 1, personalRatios, profitBeforeAds };
+    revenue: personalRatios ? percentage / 100 : 1, personalRatios, profitBeforeAds,
+    ...(positiveOnly ? { positiveOnly, reportingId: storeId } : {}) };
 }
 
 /** The combined P&L is personal regardless of the dashboard display setting. */

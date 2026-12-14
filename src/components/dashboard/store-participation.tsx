@@ -70,6 +70,9 @@ function ParticipationRow({ store }: { store: ParticipationStore }) {
     className="rounded-lg border border-border bg-background/50 p-3">
     <fieldset disabled={saving} className="min-w-0 space-y-3">
       <legend className="text-sm font-medium">{store.name}</legend>
+      {store.positiveOnly && (adSpendOverride ?? expenseOverride) === 0 && (
+        <p className="text-xs text-muted-foreground">Recebes apenas uma parte do lucro positivo após publicidade. Em «Hoje» conta só o dia. Nos períodos maiores e na P&amp;L contam os acertos do saldo acumulado da loja.</p>
+      )}
       {store.profitBeforeAds && adSpendOverride === 0 && (
         <p className="text-xs text-muted-foreground">A tua parte do lucro é calculada antes de descontar a publicidade.</p>
       )}

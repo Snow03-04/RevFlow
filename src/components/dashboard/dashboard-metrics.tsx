@@ -69,6 +69,7 @@ export async function DashboardMetrics({
   expensePercentages = storePercentages,
   adSpendPercentages = expensePercentages,
   profitBeforeAdsStores,
+  positiveProfitStores,
   overviewStores = [],
   groups = [],
 }: {
@@ -88,12 +89,14 @@ export async function DashboardMetrics({
   expensePercentages?: Map<string, number>;
   adSpendPercentages?: Map<string, number>;
   profitBeforeAdsStores?: ReadonlySet<string>;
+  positiveProfitStores?: ReadonlySet<string>;
   overviewStores?: OverviewStore[];
   groups?: StoreGroup[];
 }) {
   const supabase = await createClient();
   const storeRates = await pendingStoreRates;
   const { current, previous } = dashboardRanges(period, tz, from, to);
+  const periodSettlement = current.from !== current.to || ["week", "month", "year"].includes(period);
   const chartRange = lastNDays(30, tz);
   const personalView = !storeId && [storePercentages, expensePercentages, adSpendPercentages]
     .some((values) => [...values.values()].some((value) => value !== 100));
@@ -102,7 +105,9 @@ export async function DashboardMetrics({
   // independent of the selected financial period.
   const [report, googleWarnings, googleOverspend, activity] = await Promise.all([
     getParticipationReport(supabase, userId, { stores: googleScriptStores, rates: storeRates,
-      percentages: storePercentages, expensePercentages, adSpendPercentages, profitBeforeAdsStores, personalRevenue, current, previous, chart: chartRange, storeId, includeStores: overviewStores.length > 0, groups }),
+      percentages: storePercentages, expensePercentages, adSpendPercentages, profitBeforeAdsStores, positiveProfitStores,
+      periodSettlement,
+      personalRevenue, current, previous, chart: chartRange, storeId, includeStores: overviewStores.length > 0, groups }),
     getGoogleScriptWarnings(supabase, userId, googleScriptStores, current, todayYmd(tz), overviewStores.length ? undefined : storeId, googleAccountMetadata),
     storeId ? Promise.all(reportingSourceIds(storeId, groups).map(id => googleOverspendTotal(supabase, userId, current, currency, id, adSpendPercentages))).then(values => values.reduce((a, b) => a + b, 0))
       : googleOverspendTotal(supabase, userId, current, currency, undefined, adSpendPercentages),
@@ -116,7 +121,7 @@ export async function DashboardMetrics({
   const impact = showPersonalRevenue ? comparison.current : totalCurrent;
   const includesStore = (id: string) => !storeId || reportingSourceIds(storeId, groups).includes(id);
   const selectedWarnings = googleWarnings.filter((warning) => includesStore(warning.storeId));
-  const pendingPersonalSpend = selectedWarnings.some((warning) => storeId || (adSpendPercentages.get(warning.storeId) ?? 100) > 0);
+  const pendingPersonalSpend = selectedWarnings.some((warning) => storeId || positiveProfitStores?.has(warning.storeId) || (adSpendPercentages.get(warning.storeId) ?? 100) > 0);
   const hasAdBreakdown = showAdBreakdown || selectedWarnings.length > 0 || totalCurrent.adSpendGoogle !== 0;
 
   const revenueSeries = series.map((p) => ({ date: p.date, value: p.revenue }));
@@ -135,6 +140,11 @@ export async function DashboardMetrics({
   const dashboard = (
     <div className="space-y-8">
       <section className="space-y-4">
+        {personalView && !!positiveProfitStores?.size && <p className="text-xs text-muted-foreground">
+          {!periodSettlement
+            ? "Nas lojas com participação só no lucro positivo, o mínimo do dia é zero após publicidade."
+            : "O lucro do período inclui os acertos da participação acumulada da P&L."}
+        </p>}
         {report.salesUnavailable.some(includesStore) && <p className="text-xs text-muted-foreground">Vendas Shopify por confirmar · a mostrar o último cálculo disponível.</p>}
         {/* ── Hero KPIs: Revenue · Profit ── */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

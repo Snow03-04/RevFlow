@@ -13,7 +13,7 @@ import { buildLifetimeReport, lifetimeFees, readStoreHistory, type LifetimeMetri
 export async function getLifetimeData(db: SupabaseClient<Database>, userId: string, metadata: Record<string, unknown>, storeId?: string) {
   const [allStores, allMetrics, overrides, pnl, settings] = await Promise.all([
     selectAllByUser<LifetimeStore>(db, "shopify_connections", "id,shop_name,shop_domain,status,last_synced_at", userId),
-    selectAllByUser<LifetimeMetric>(db, "daily_metrics", "date,shopify_connection_id,gross_revenue,shipping_revenue,refunds,product_cost,eu_order_fees,payment_fees,payment_adjustment,ad_spend_meta,ad_spend_google,orders_count,units_sold", userId, (q) => q.order("date")),
+    selectAllByUser<LifetimeMetric & { manual_adjustment?: number }>(db, "daily_metrics", "date,shopify_connection_id,gross_revenue,shipping_revenue,refunds,product_cost,eu_order_fees,payment_fees,payment_adjustment,manual_adjustment,ad_spend_meta,ad_spend_google,orders_count,units_sold", userId, (q) => q.order("date")),
     selectAllByUser<Tables<"pnl_month_overrides">>(db, "pnl_month_overrides", "*", userId),
     getPnlSettings(db, userId),
     db.from("settings").select("currency,fx_rate_override,timezone").eq("user_id", userId).maybeSingle(),
@@ -36,11 +36,20 @@ export async function getLifetimeData(db: SupabaseClient<Database>, userId: stri
   const groups = readStoreGroups(metadata, allStores.map(s => s.id));
   const shares = new Map(stores.map(s => [s.id, sheetShares(metadata, reportingStoreId(s.id, groups), storeId)]));
   // Keep the full business result and its ratios intact alongside the personal amount.
-  const personalProfit = [...shares.values()].some(s => s.profitBeforeAds)
-    ? report.rows.reduce((sum, row) => {
-        const share = shares.get(row.storeId)!;
-        return sum + sharedProfit(row.profit, row.adSpend, share.profit, share.profitBeforeAds);
-      }, 0)
+  const totals = new Map<string, { profit: number; spend: number }>();
+  for (const row of report.rows) {
+    const id = reportingStoreId(row.storeId, groups);
+    const total = totals.get(id) ?? { profit: 0, spend: 0 };
+    total.profit += row.profit;
+    total.spend += row.adSpend;
+    totals.set(id, total);
+  }
+  const manual = metrics.reduce((sum, row) => sum + Number(row.manual_adjustment ?? 0) * (rates.get(row.shopify_connection_id ?? "") ?? 1), 0);
+  const personalProfit = [...shares.values()].some(s => s.profit !== 1)
+    ? [...totals].reduce((sum, [id, total]) => {
+        const share = shares.get(id)!;
+        return sum + sharedProfit(total.profit, total.spend, share.profit, share.profitBeforeAds, share.positiveOnly);
+      }, manual)
     : null;
   return { ...report, personalProfit, stores, histories: Object.fromEntries(histories), currency, timezone, today,
     invalidStore: !!storeId && !stores.length };

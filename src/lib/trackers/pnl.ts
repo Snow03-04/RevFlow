@@ -1,4 +1,5 @@
 import { cogsImpact, cogsImpactWithEuFees } from "@/lib/profit";
+import { profitShareChange } from "@/lib/dashboard/store-participation";
 import type { Tables } from "@/types/database";
 
 /** Financial rows may be stored totals or a read-only projection for one store. */
@@ -8,7 +9,12 @@ export type PnlSheetDay = Pick<Tables<"pnl_days">,
 export type PnlRatioAmounts = { ratioProfit: number; ratioSpend: number; ratioCogs: number;
   /** EU order fees on the same basis as ratioCogs, which leaves them out. */
   ratioEuFees?: number };
+export type ProfitShareDay = {
+  fraction: number; personalRatios: boolean; opening: number; profit: number;
+  previousFb: number; previousGoogle: number; fb: number; google: number;
+};
 export type PnlParticipation = PnlRatioAmounts & {
+  settlements?: ProfitShareDay[];
   profit: number; agencyFeeFb: number; agencyFeeGoogle: number;
   agencyBasis?: {
     feeFb: number; feeGoogle: number;
@@ -88,12 +94,24 @@ export function calcPnlDay(i: PnlReportInput, f: PnlFees): PnlDayCalc {
     agencyFeeFb +
     agencyFeeGoogle +
     paymentFee;
-  const profit = i.participation
+  let profit = i.participation
     ? i.participation.profit + (basis ? (basis.feeFb - f.feeFb) * basis.profitFb + (basis.feeGoogle - f.feeGoogle) * basis.profitGoogle : 0)
     : netRevenue - totalCosts + (i.paymentAdjustment ?? 0);
-  const ratioProfit = i.participation
+  let ratioProfit = i.participation
     ? i.participation.ratioProfit + (basis ? (basis.feeFb - f.feeFb) * basis.ratioFb + (basis.feeGoogle - f.feeGoogle) * basis.ratioGoogle : 0)
     : profit;
+  // Live edits affect both today's result and earlier days of the edited
+  // month. The opening balance from prior months keeps its own booked fees.
+  if (basis && i.participation?.settlements) {
+    const df = basis.feeFb - f.feeFb, dg = basis.feeGoogle - f.feeGoogle;
+    for (const s of i.participation.settlements) {
+      const revised = profitShareChange(s.opening + df * s.previousFb + dg * s.previousGoogle,
+        s.profit + df * s.fb + dg * s.google, s.fraction);
+      const delta = revised - profitShareChange(s.opening, s.profit, s.fraction);
+      profit += delta;
+      if (s.personalRatios) ratioProfit += delta;
+    }
+  }
   const ratioSpend = i.participation?.ratioSpend ?? i.adspendFb + i.adspendGoogle;
   const ratioCogs = i.participation?.ratioCogs ?? i.cogs - (i.euOrderFees ?? 0);
   const ratioEuFees = i.participation?.ratioEuFees ?? i.euOrderFees ?? 0;

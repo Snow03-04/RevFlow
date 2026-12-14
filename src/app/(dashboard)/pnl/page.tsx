@@ -82,7 +82,8 @@ export default async function PnlPage({
     const share = shares.get(s.id);
     if (!share || (share.profit === 1 && !share.profitBeforeAds)) return [];
     const percent = share.profit.toLocaleString("pt-PT", { style: "percent", maximumFractionDigits: 2 });
-    return [`${storeLabel(s.shop_name, s.shop_domain)} · ${percent}${share.profitBeforeAds ? " antes da publicidade" : ""}`];
+    const rule = share.positiveOnly ? " do lucro líquido positivo acumulado" : share.profitBeforeAds ? " antes da publicidade" : "";
+    return [`${storeLabel(s.shop_name, s.shop_domain)} · ${percent}${rule}`];
   });
   const defaultFees: PnlFees = {
     feeFb: Number(settings.agency_fee_fb),
@@ -153,6 +154,10 @@ export default async function PnlPage({
           </span>}
           A receita e o lucro seguem a tua participação em cada loja. Os custos e a publicidade seguem as percentagens que pagas.
           A margem e o ROAS usam os teus valores. As encomendas são contadas por inteiro.
+          {[...shares.values()].some(s => s.positiveOnly) && <span className="mt-1 block">
+            Nas lojas com participação só no lucro positivo, a P&amp;L mostra a variação da tua parte desde o início do período.
+            Um acerto negativo reduz o lucro acumulado dessa loja no máximo até zero.
+          </span>}
         </p>}
         <span className="text-muted-foreground">{coverage.actual} pagamentos confirmados{coverage.estimated > 0 ? ` · ${coverage.estimated} com taxa provisória` : ""}</span>
         <Link className="text-muted-foreground underline underline-offset-4" href={`/payments${store ? `?store=${store.id}` : ""}`}>Conferir taxas</Link>

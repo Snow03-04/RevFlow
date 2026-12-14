@@ -9,9 +9,10 @@ import { summarize } from "@/lib/metrics";
 import { metricsRows, scaleRow, type DailyPoint } from "@/lib/queries";
 import { getGoogleSpendEstimates, includeGoogleEstimate, googleEstimateTotal, type GoogleSpendEstimate } from "@/lib/google/spend-estimates";
 import type { NamedStore } from "@/lib/google/store-labels";
-import { participationRates, sharedProfit } from "./store-participation";
-import { round2 } from "@/lib/profit";
-import { groupReportingStores, reportingSourceIds, type StoreGroup } from "@/lib/reporting-stores";
+import { participationRates, profitShareChange, sharedProfit, type StoreShares } from "./store-participation";
+import { round2, round4 } from "@/lib/profit";
+import { groupReportingStores, reportingSourceIds, reportingStoreId, type StoreGroup } from "@/lib/reporting-stores";
+import { pnlDate, projectParticipationDays, readProfitHistory } from "@/lib/trackers/pnl-projection";
 
 type Row = Tables<"daily_metrics">;
 
@@ -37,7 +38,13 @@ function dashboardSummary(total: MetricsSummary, personal: MetricsSummary, perso
     paymentFees: personal.paymentFees, paymentAdjustment: personal.paymentAdjustment };
 }
 
-export function buildParticipationReport({ rows, estimates, rates, percentages, expensePercentages = new Map(), adSpendPercentages = new Map(), profitBeforeAdsStores, current, previous, chart, storeId, personalRevenue = false, sales = [], groups = [] }: {
+type ProfitOptions = {
+  positiveProfitStores?: ReadonlySet<string>;
+  profitHistory?: Pick<Awaited<ReturnType<typeof readProfitHistory>>, "prior" | "fees">;
+  periodSettlement?: boolean;
+};
+
+export function buildParticipationReport({ rows, estimates, rates, percentages, expensePercentages = new Map(), adSpendPercentages = new Map(), profitBeforeAdsStores, positiveProfitStores, profitHistory, periodSettlement, current, previous, chart, storeId, personalRevenue = false, sales = [], groups = [] }: ProfitOptions & {
   rows: Row[]; sales?: SalesDay[]; estimates: GoogleSpendEstimate[]; rates: Map<string, number>; percentages: Map<string, number>;
   profitBeforeAdsStores?: ReadonlySet<string>;
   expensePercentages?: Map<string, number>; adSpendPercentages?: Map<string, number>;
@@ -69,12 +76,46 @@ export function buildParticipationReport({ rows, estimates, rates, percentages, 
   const personalEstimates = totalEstimates.map((row) => ({ ...row, amount: row.amount * adShare(row.storeId) }));
   const profitEstimates = totalEstimates.filter(row => !beforeAds(row.storeId))
     .map((row) => ({ ...row, amount: row.amount * (profitShares.get(row.storeId) ?? 1) }));
-  const personalSummary = (rows: Row[], range: DateRange) => includeGoogleEstimate(
-    summarize(rows), googleEstimateTotal(personalEstimates, range), googleEstimateTotal(profitEstimates, range));
   const inRange = (date: string, range: DateRange) => date >= range.from && date <= range.to;
+  // Shared accounts use P&L precision and monthly fees for period reports.
+  // A standalone day starts fresh for stores with a profit-only agreement.
+  const settled = new Map<string, { day: number; period: number }>();
+  if (!storeId && (positiveProfitStores?.size || profitHistory)) {
+    const ids = new Set([...selectedRows.map(r => r.shopify_connection_id ?? ""), ...totalEstimates.map(e => e.storeId)]);
+    // An older source can hold the entire opening balance of a grouped store.
+    for (const id of [...ids]) for (const source of reportingSourceIds(id, groups)) ids.add(source);
+    const shares = new Map<string, StoreShares>();
+    for (const id of ids) {
+      const profit = profitShares.get(id) ?? 1;
+      shares.set(id, { profit, revenue: profit, expenses: expenseShare(id), ads: adShare(id), personalRatios: true,
+        profitBeforeAds: beforeAds(id), reportingId: reportingStoreId(id, groups),
+        positiveOnly: positiveProfitStores?.has(id) === true && adShare(id) === 0 && profit > 0 && profit < 1 });
+    }
+    const prior = profitHistory?.prior.filter(r => ids.has(r.shopify_connection_id ?? "")) ?? [];
+    const projected = projectParticipationDays([...prior, ...selectedRows], totalEstimates, rates, shares,
+      profitHistory?.fees ?? (() => ({ feeFb: 0, feeGoogle: 0, txFee: 0, paymentPct: 0.025 })));
+    for (const row of projected.days) {
+      const p = row.participation!;
+      let day = p.profit;
+      for (const s of p.settlements ?? []) {
+        day += profitShareChange(0, s.profit, s.fraction) - profitShareChange(s.opening, s.profit, s.fraction);
+      }
+      settled.set(pnlDate(row), { day, period: p.profit });
+    }
+  }
+  const personalSummary = (subset: Row[], range: DateRange, usePeriod = range.from !== range.to) => {
+    const result = includeGoogleEstimate(summarize(subset), googleEstimateTotal(personalEstimates, range), googleEstimateTotal(profitEstimates, range));
+    if (!settled.size) return result;
+    let value = 0;
+    if (usePeriod) {
+      for (const [date, amounts] of settled) if (inRange(date, range)) value += amounts.period;
+    } else value = settled.get(range.from)?.day ?? 0;
+    const profit = round2(value);
+    return { ...result, profit, profitMargin: result.revenue > 0 ? round4(profit / result.revenue) : 0 };
+  };
   const summary = (range: DateRange) => {
     const total = includeGoogleEstimate(summarize(totalRows.filter((row) => inRange(row.date, range))), googleEstimateTotal(totalEstimates, range));
-    const personal = personalSummary(personalRows.filter((row) => inRange(row.date, range)), range);
+    const personal = personalSummary(personalRows.filter((row) => inRange(row.date, range)), range, periodSettlement || range.from !== range.to);
     return { total, personal: dashboardSummary(total, personal, personalRevenue) };
   };
   const cur = summary(current), prev = summary(previous);
@@ -85,7 +126,7 @@ export function buildParticipationReport({ rows, estimates, rates, percentages, 
   });
   const series: DailyPoint[] = eachDay(chart).map((date) => {
     const range = { from: date, to: date };
-    const personal = personalSummary(personalByDate.get(date) ?? [], range);
+    const personal = personalSummary(personalByDate.get(date) ?? [], range, periodSettlement || current.from !== current.to);
     const performance = personalRevenue ? personal : includeGoogleEstimate(summarize(totalByDate.get(date) ?? []), googleEstimateTotal(totalEstimates, range));
     return { date, revenue: performance.revenue, orders: performance.ordersCount, roas: performance.roas,
       profit: personal.profit, adSpend: personal.adSpend };
@@ -94,7 +135,7 @@ export function buildParticipationReport({ rows, estimates, rates, percentages, 
     totalCurrent: cur.total, googleEstimatedAmount: round2(googleEstimateTotal(personalEstimates, current)) };
 }
 
-export async function getParticipationReport(db: SupabaseClient<Database>, userId: string, options: {
+export async function getParticipationReport(db: SupabaseClient<Database>, userId: string, options: ProfitOptions & {
   stores: NamedStore[]; rates: Map<string, number>; percentages: Map<string, number>;
   profitBeforeAdsStores?: ReadonlySet<string>;
   expensePercentages?: Map<string, number>; adSpendPercentages?: Map<string, number>;
@@ -108,14 +149,21 @@ export async function getParticipationReport(db: SupabaseClient<Database>, userI
   const sources = storeId ? reportingSourceIds(storeId, options.groups ?? []) : undefined;
   const readStoreId = options.includeStores ? undefined : sources;
   const reportStores = readStoreId ? options.stores.filter(s => readStoreId.includes(s.id)) : options.stores;
-  const [rows, estimates, salesReport] = await Promise.all([
+  const protectedIds = reportStores.filter(s => !readStoreId && options.positiveProfitStores?.has(s.id)).map(s => s.id);
+  const carry = !!options.periodSettlement || current.from !== current.to || previous.from !== previous.to;
+  // Only financial period views request P&L precision. Revenue-only callers
+  // and legacy readers don't need the extra queries for agency rates.
+  const sharedPeriod = options.periodSettlement && !readStoreId && reportStores.some(s => (options.percentages.get(s.id) ?? 100) !== 100);
+  const [rows, history, salesReport] = await Promise.all([
     metricsRows(db, userId, range, readStoreId),
-    getGoogleSpendEstimates(db, userId, reportStores, range, options.rates),
+    protectedIds.length || sharedPeriod ? readProfitHistory(db, userId, range, protectedIds, reportStores, options.rates, carry && protectedIds.length > 0)
+      : getGoogleSpendEstimates(db, userId, reportStores, range, options.rates).then(estimates => ({ estimates, prior: undefined })),
     readSalesReport(db, userId, range, readStoreId),
   ]);
-  const sales = salesReport.days;
-  const report = buildParticipationReport({ ...options, rows, estimates, sales });
-  return { ...report, salesUnavailable: salesReport.unavailable, overview: options.includeStores ? buildStoreOverview({ ...options, rows, estimates, sales }) : undefined };
+  const input = { ...options, rows, estimates: history.estimates, sales: salesReport.days,
+    profitHistory: history.prior ? history : undefined };
+  const report = buildParticipationReport(input);
+  return { ...report, salesUnavailable: salesReport.unavailable, overview: options.includeStores ? buildStoreOverview(input) : undefined };
 }
 
 /** Split the same evidence by store; do not reprice orders or query each store. */
