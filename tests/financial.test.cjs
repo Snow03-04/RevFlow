@@ -850,7 +850,7 @@ test("P&L page keeps the selected store across monthly and annual sheets, naviga
   const monthly = nodes(await Page({ searchParams: Promise.resolve({ store: "all", month: "9" }) })).find((n) => n.type === PnlSheet);
   const day = monthly.props.initialDays[0];
   assert.equal(day.orders, 2);
-  assert.equal(day.gross_revenue, 300);
+  assert.equal(day.gross_revenue, 200);
   assert.equal(day.cogs, 12.5);
   assert.equal(day.adspend_fb, 5);
   assert.deepEqual(monthly.props.googleEstimates, { 1: 20, 2: 0 });
@@ -863,18 +863,32 @@ test("P&L page keeps the selected store across monthly and annual sheets, naviga
   const html = renderPnlSheet(monthly.props);
   const footer = html.slice(html.indexOf("<tfoot>"));
   assert.match(footer, /€129\.10/);
-  assert.match(footer, /3\.85x/); // full performance: 300 / (10 + 60 + 8)
+  assert.match(footer, /8\.00x/); // personal revenue 200 / personally funded spend 25
+  assert.match(html, /Repartição/);
   for (const personalRevenue of [false, true]) {
     metadata[personalRevenueKey] = personalRevenue;
     const annual = nodes(await Page({ searchParams: Promise.resolve({ view: "dashboard" }) })).find(n => n.type === PnlDashboard);
     const sep = annual.props.months[8];
     close(sep.adspend, 25);
     close(sep.profit, 129.1);
-    close(sep.net, personalRevenue ? 200 : 300);
-    close(sep.roas, personalRevenue ? 8 : 300 / 78);
-    close(sep.marginPct, personalRevenue ? 129.1 / 200 : (63 + 141 - 8.8) / 300);
+    close(sep.net, 200);
+    close(sep.roas, 8);
+    close(sep.marginPct, 129.1 / 200);
     assert.match(renderToStaticMarkup(React.createElement(PnlDashboard, annual.props)), /€129\.10/);
   }
+  const { profitBeforeAdsKey } = require("../src/lib/dashboard/store-participation.ts");
+  metadata[personalRevenueKey] = false;
+  metadata[profitBeforeAdsKey(b)] = true;
+  metadata[expenseParticipationKey(b)] = 0;
+  const own = nodes(await Page({ searchParams: Promise.resolve({ month: "9" }) })).find(n => n.type === PnlSheet);
+  close(own.props.initialDays[0].gross_revenue, 200);
+  close(own.props.initialDays[0].cogs, 10);
+  close(own.props.initialDays[0].participation.profit, 156);
+  close(own.props.initialDays[1].participation.profit, -.4); // Agency fee only, no Google spend.
+  const annualOwn = nodes(await Page({ searchParams: Promise.resolve({ view: "dashboard" }) })).find(n => n.type === PnlDashboard);
+  close(annualOwn.props.months[8].profit,155.6);
+  close(annualOwn.props.months[8].net,200);
+  close(annualOwn.props.months[8].roas,8);
   const detail = nodes(await Page({ searchParams: Promise.resolve({ view: "dashboard", store: b }) })).find(n => n.type === PnlDashboard);
   close(detail.props.months[8].profit, 141 - 8.8);
   close(detail.props.months[8].adspend, 53);

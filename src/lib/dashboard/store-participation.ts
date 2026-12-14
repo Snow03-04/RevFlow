@@ -73,6 +73,13 @@ export function sheetShares(metadata: Record<string, unknown>, storeId: string, 
     revenue: personalRatios ? percentage / 100 : 1, personalRatios, profitBeforeAds };
 }
 
+/** The combined P&L is personal regardless of the dashboard display setting. */
+export function pnlShares(metadata: Record<string, unknown>, storeId: string, selectedStore?: string): StoreShares {
+  if (selectedStore && selectedStore !== "all") return fullShares;
+  const share = sheetShares(metadata, storeId);
+  return { ...share, revenue: share.profit, personalRatios: true };
+}
+
 /** Multiply after FX, before aggregation; selecting one store always shows 100%. */
 export function participationRates(
   rates: Map<string, number>, percentages: Map<string, number>, storeId?: string,

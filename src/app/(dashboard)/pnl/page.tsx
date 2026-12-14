@@ -23,7 +23,7 @@ import { PnlLive } from "@/components/trackers/pnl-live";
 import { pnlUrl } from "@/lib/trackers/pnl-navigation";
 import { cn, storeLabel } from "@/lib/utils";
 import { getPnlSheetReport } from "@/lib/trackers/pnl-projection";
-import { sheetShares } from "@/lib/dashboard/store-participation";
+import { pnlShares } from "@/lib/dashboard/store-participation";
 import { selectAllByUser } from "@/lib/supabase/paginate";
 import type { NamedStore } from "@/lib/google/store-labels";
 import type { Tables } from "@/types/database";
@@ -76,7 +76,7 @@ export default async function PnlPage({
   const storeName = store ? storeLabel(store.shop_name, store.shop_domain) : undefined;
   const year = settings.base_year;
   const currency = settings.currency;
-  const shares = new Map(stores.map((s) => [s.id, sheetShares(user.user_metadata ?? {}, reportingStoreId(s.id, groups), store?.id)]));
+  const shares = new Map(stores.map((s) => [s.id, pnlShares(user.user_metadata ?? {}, reportingStoreId(s.id, groups), store?.id)]));
   const personal = [...shares.values()].some((s) => s.profit !== 1 || s.expenses !== 1 || s.ads !== 1);
   const defaultFees: PnlFees = {
     feeFb: Number(settings.agency_fee_fb),
@@ -140,6 +140,10 @@ export default async function PnlPage({
 
       {view !== "settings" && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-4 py-3 text-xs">
         <span className="font-medium text-primary">Taxas Shopify automáticas</span>
+        {personal && <p className="w-full text-muted-foreground">
+          A receita e o lucro seguem a tua participação em cada loja. Os custos e a publicidade seguem as percentagens que pagas.
+          A margem e o ROAS usam os teus valores. As encomendas são contadas por inteiro.
+        </p>}
         <span className="text-muted-foreground">{coverage.actual} pagamentos confirmados{coverage.estimated > 0 ? ` · ${coverage.estimated} com taxa provisória` : ""}</span>
         <Link className="text-muted-foreground underline underline-offset-4" href={`/payments${store ? `?store=${store.id}` : ""}`}>Conferir taxas</Link>
         {coverage.estimated > 0 && <p className="w-full text-muted-foreground">As taxas provisórias são substituídas pelas taxas cobradas quando a Shopify confirmar os pagamentos.</p>}

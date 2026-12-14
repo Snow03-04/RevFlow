@@ -232,7 +232,9 @@ export function PnlSheet({
         fees,
       );
       cumulative += c.profit;
-      return { ...c, cumulative };
+      // The costs paid by a partner can differ from the costs deducted before sharing profit.
+      const allocation = c.profit - (c.netRevenue - c.totalCosts + r.paymentAdjustment);
+      return { ...c, cumulative, allocation };
     });
   }, [rows, fees, googleEstimates, participation]);
 
@@ -251,6 +253,7 @@ export function PnlSheet({
       agencyFeeGoogle: 0,
       paymentFee: 0, paymentAdjustment: 0,
       totalCosts: 0,
+      allocation: 0,
       profit: 0,
       ratioProfit: 0, ratioSpend: 0, ratioCogs: 0, ratioEuFees: 0,
     };
@@ -269,6 +272,7 @@ export function PnlSheet({
       t.paymentFee += c.paymentFee;
       t.paymentAdjustment += r.paymentAdjustment;
       t.totalCosts += c.totalCosts;
+      t.allocation += c.allocation;
       t.profit += c.profit;
       t.ratioProfit += c.ratioProfit;
       t.ratioSpend += c.ratioSpend;
@@ -278,6 +282,7 @@ export function PnlSheet({
     return { ...t, ...pnlRatios(t.netRevenue, t) };
   }, [rows, computed, googleEstimates]);
 
+  const showAllocation = personal && (Math.abs(totals.allocation) >= .005 || computed.some(c => Math.abs(c.allocation) >= .005));
   const C = currency;
 
   const [importing, startImport] = useTransition();
@@ -352,7 +357,7 @@ export function PnlSheet({
       </div>
 
       <p className="text-xs text-muted-foreground">{personal
-        ? "O lucro soma a tua parte do lucro líquido de cada loja. Os gastos mostram a tua parte das despesas e da publicidade."
+        ? (showAllocation ? "A coluna Repartição mostra a diferença entre os custos que pagas e os que entram na divisão do lucro. Esse valor já está incluído no teu lucro." : "O lucro soma a tua parte do resultado de cada loja.")
         : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS: o COG % não as conta e o COG % c/ UE soma-as. <a href={`/cogs-audit${storeId ? `?store=${storeId}` : ""}`} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
       <div className="max-h-[72vh] overflow-auto rounded-xl border border-border scrollbar-thin">
         <table className="w-full min-w-[1180px] border-collapse text-xs">
@@ -372,6 +377,7 @@ export function PnlSheet({
               <th className="px-2 py-2 text-right" title="Taxas cobradas pela Shopify ou estimativa definida para a loja">Shopify Fee</th>
               <th className="px-2 py-2 text-right" title="Diferença entre vendas contabilizadas e valores liquidados; inclui disputas na data do débito">Câmbio / disputas</th>
               <th className="px-2 py-2 text-right">Total Costs</th>
+              {showAllocation && <th className="px-2 py-2 text-right">Repartição</th>}
               <th className="border-l border-border/60 px-2 py-2 text-right">Profit</th>
               <th className="px-2 py-2 text-right">Margin</th>
               <th className="px-2 py-2 text-right" title="COGS ÷ receita líquida, sem as taxas UE">COG %</th>
@@ -420,6 +426,7 @@ export function PnlSheet({
                   <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-muted-foreground">{money(c.paymentFee, C)}</td>
                   <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-muted-foreground">{money(r.paymentAdjustment, C)}</td>
                   <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-muted-foreground">{money(c.totalCosts, C)}</td>
+                  {showAllocation && <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-muted-foreground">{money(c.allocation, C)}</td>}
                   <td className={cn("border-l border-border/60 px-2 py-1 text-right font-medium tabular-nums whitespace-nowrap", bandText[band])}>{money(c.profit, C)}</td>
                   <td className={cn("px-2 py-1 text-right tabular-nums whitespace-nowrap", bandText[band])}>{pct(c.marginPct)}</td>
                   <td className="px-2 py-1 text-right tabular-nums whitespace-nowrap text-muted-foreground">{pct(c.cogImpactPct)}</td>
@@ -462,6 +469,7 @@ export function PnlSheet({
               <td className="px-2 py-2 text-right tabular-nums text-muted-foreground">{money(totals.paymentFee, C)}</td>
               <td className="px-2 py-2 text-right tabular-nums">{money(totals.paymentAdjustment, C)}</td>
               <td className="px-2 py-2 text-right tabular-nums">{money(totals.totalCosts, C)}</td>
+              {showAllocation && <td className="px-2 py-2 text-right tabular-nums">{money(totals.allocation, C)}</td>}
               <td
                 className={cn(
                   "border-l border-border/60 px-2 py-2 text-right tabular-nums",
