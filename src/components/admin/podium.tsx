@@ -64,11 +64,14 @@ export function Podium({ accounts, format, onPick, hidden }: {
       {winners.map(row => {
         const place = row.place!;
         return <button type="button" key={place} data-place={place} className={s.winner}
-          aria-label={place+"º lugar, "+row.name+". Ver lojas"} onClick={() => onPick(row)}
+          aria-label={place+"º lugar, "+row.name+". "+(hidden ? "" : "Faturação "+format(row.figures!.revenue)+", lucro "+format(row.figures!.profit)+". ")+"Ver lojas"} onClick={() => onPick(row)}
           style={{ "--metal": metals[place-1][1], "--shade": metals[place-1][2] } as CSSProperties}>
           <div className={s.insignia}><Medal place={place} /></div>
           <span className={s.winnerName}>{row.name}</span>
           <strong className={s.amount} data-long={!hidden && row.figures!.revenue >= 10000}>{format(row.figures!.revenue)}</strong>
+          <span className={s.podiumProfit} data-tone={hidden || !row.figures!.profit ? undefined : row.figures!.profit>0?"gain":"loss"}>
+            <span>Lucro</span><strong>{format(row.figures!.profit)}</strong>
+          </span>
           <span className={s.plinth} aria-hidden="true"><i/><b/></span>
         </button>;
       })}

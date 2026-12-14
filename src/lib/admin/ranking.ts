@@ -12,18 +12,22 @@ export type Figures = {
   revenue: number; profit: number; spend: number; orders: number;
   margin: number | null; roas: number | null;
 };
-export type StoreLine = Figures & { name: string; share: number; ads: number };
+export type StoreLine = Figures & { name: string; share: number; ads: number; personal: Figures };
 export type AccountLine = {
   name: string;
   figures: Figures | null;
+  personal: Figures | null;
   stores: StoreLine[];
-  status: "ok" | "empty" | "failed";
+  status: "ok" | "empty" | "inactive" | "failed";
   estimates: boolean;
   fallback: boolean;
   pendingAds: boolean;
 };
 export type RankedAccount = AccountLine & { place: number | null; position: number };
-export type Ranking = { accounts: RankedAccount[]; period: Period; from: string; to: string; checkedAt: string };
+export type Ranking = {
+  accounts: RankedAccount[]; period: Period; from: string; to: string; checkedAt: string;
+  totals: Pick<Figures, "revenue" | "profit" | "spend">;
+};
 
 export function figures(summary: MetricsSummary, toEuro: number): Figures {
   if (!Number.isFinite(toEuro) || toEuro <= 0 ||

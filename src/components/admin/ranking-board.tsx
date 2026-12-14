@@ -29,11 +29,16 @@ function display(key: Metric, value: number | null, hidden: boolean) {
   if (key === "roas") return rate.format(value)+"×";
   return eur.format(value);
 }
-function Numbers({ values, hidden, peak }: { values: Figures; hidden: boolean; peak?: number }) {
+function Numbers({ values, personal, hidden, peak }: {
+  values: Figures; personal?: Figures | null; hidden: boolean; peak?: number;
+}) {
   return <>{fields.map(([key, label]) => <td key={key} data-value={key} data-label={label}
     data-tone={key === "profit" && !hidden && values.profit ? (values.profit > 0 ? "gain" : "loss") : undefined}>
     <span>{display(key, values[key], hidden)}</span>
-    {key === "revenue" && !!peak && !hidden && values.revenue > 0 && <span className={s.track} aria-hidden="true">
+    {personal && (key === "revenue" || key === "profit") && <small className={s.personal}>
+      <span>Pessoal</span> {display(key, personal[key], hidden)}
+    </small>}
+    {key === "revenue" && !!peak && !personal && !hidden && values.revenue > 0 && <span className={s.track} aria-hidden="true">
       <i style={{ width: (100*values.revenue / peak)+"%" }}/></span>}
   </td>)}</>;
 }
@@ -43,7 +48,7 @@ function Details({ account }: { account: RankedAccount }) {
     account.pendingAds && "O gasto de Google inclui uma estimativa.",
     account.fallback && "Algumas lojas usam vendas importadas na RevFlow porque a Shopify não respondeu ao pedido de totais."].filter(Boolean).join(" ");
   return <tr className={s.detailNote}><td colSpan={8}>
-    {hints || "Valores atribuídos a esta conta."} As percentagens indicam a participação na receita e a parte da publicidade paga.
+    Os valores em destaque são os totais das lojas. «Pessoal» indica a parte desta conta, com os acertos da participação. {hints}
   </td></tr>;
 }
 
@@ -63,7 +68,7 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
   const money = (value: number) => hidden ? placeholder : eur.format(value);
   const { accounts } = data;
   const reportable = accounts.filter(row => row.figures);
-  const total = (key: "revenue" | "profit" | "spend") => reportable.reduce((sum, row) => sum + row.figures![key], 0);
+  const total = (key: "revenue" | "profit" | "spend") => data.totals[key];
   const hasFailure = accounts.some(row => row.status === "failed");
   const filtered = accounts.filter(row => folded(row.name).includes(folded(search.trim()))).sort((a, b) => {
     const x = a.figures?.[sort.key], y = b.figures?.[sort.key];
@@ -83,6 +88,7 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
       <div>
         <span className={s.kicker}><ShieldCheck size={14} /> Administração</span>
         <h1>Faturação por conta</h1>
+        <p className={s.scope}>100% da faturação e do lucro das lojas ativas</p>
       </div>
       <div className={s.controls}>
         <div className={s.periods} role="group" aria-label="Período">
@@ -100,8 +106,8 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
     </div>
     <div className={s.hero}>
       <Podium accounts={accounts} hidden={hidden} format={money} onPick={pick}/>
-      <dl className={s.totals} aria-label="Totais das contas">
-        {([["revenue", "Faturação atribuída"], ["profit", "Lucro estimado"], ["spend", "Gasto em anúncios"]] as const).map(([field, label]) =>
+      <dl className={s.totals} aria-label="Totais sem duplicar lojas partilhadas">
+        {([["revenue", "Faturação geral"], ["profit", "Lucro geral estimado"], ["spend", "Gasto em anúncios"]] as const).map(([field, label]) =>
           <div key={field}><dt>{label}</dt><dd data-tone={field === "profit" && reportable.length && !hidden && total(field) ? total(field)>0?"gain":"loss":undefined}>{reportable.length ? money(total(field)) : "—"}</dd></div>)}
         <div><dt>Contas com vendas</dt><dd>{reportable.length ? reportable.filter(row => row.figures!.orders > 0).length : "—"}<small> / {accounts.length}</small></dd></div>
       </dl>
@@ -138,15 +144,15 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
                 <th scope="row"><button id={"account-"+row.position} disabled={!row.stores.length} type="button"
                   aria-expanded={row.stores.length ? expanded : undefined} onClick={()=>setOpened(expanded?null:row.position)}>
                   <span className={s.avatar} aria-hidden="true">{row.name.slice(0,1).toLocaleUpperCase("pt")}</span>
-                  <span className={s.identity}><b>{row.name}</b>{row.figures && <small>{row.stores.length} {row.stores.length===1?"loja":"lojas"}</small>}</span>
+                  <span className={s.identity}><b>{row.name}</b>{row.figures && <small>{row.stores.length} {row.stores.length===1?"loja ativa":"lojas ativas"}</small>}</span>
                   {row.stores.length > 0 && <ChevronDown size={14}/>}
                 </button></th>
-                {row.figures ? <Numbers values={row.figures} hidden={hidden} peak={accounts[0]?.figures?.revenue}/> :
-                  <td colSpan={6} className={s.noData}>{row.status==="empty"?"Sem lojas ligadas":"Dados indisponíveis"}</td>}
+                {row.figures ? <Numbers values={row.figures} personal={expanded ? row.personal : null} hidden={hidden} peak={accounts[0]?.figures?.revenue}/> :
+                  <td colSpan={6} className={s.noData}>{row.status==="empty"?"Sem lojas ligadas":row.status==="inactive"?"Sem lojas ativas":"Dados indisponíveis"}</td>}
               </tr>
               {expanded && row.stores.map((store, i) => <tr key={i} className={s.storeRow}>
                 <td/><th scope="row">{store.name}<small>{store.share}% da receita / {store.ads}% dos anúncios</small></th>
-                <Numbers values={store} hidden={hidden}/>
+                <Numbers values={store} personal={store.personal} hidden={hidden}/>
               </tr>)}
               {expanded && <Details account={row}/>}
             </Fragment>;
@@ -155,7 +161,7 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
           </tbody>
         </table>
       </div>
-      <div className={s.footer}><Info size={15}/><p>A classificação usa a faturação atribuída, com desempate por lucro. O ROAS compara essa faturação com a publicidade paga pela conta. Cada encomenda conta por inteiro em cada conta. O lucro pode incluir custos estimados. Abre uma conta para ver as lojas e os acertos.</p></div>
+      <div className={s.footer}><Info size={15}/><p>Entram as lojas com encomendas válidas nas últimas 72 horas. Cada loja conta a 100% na classificação das contas e uma única vez nos totais gerais. Abre a seta para ver a parte pessoal. O lucro pode incluir custos estimados.</p></div>
     </section>
   </main>;
 }

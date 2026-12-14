@@ -141,6 +141,8 @@ export async function getParticipationReport(db: SupabaseClient<Database>, userI
   expensePercentages?: Map<string, number>; adSpendPercentages?: Map<string, number>;
   current: DateRange; previous: DateRange; chart: DateRange; storeId?: string;
   includeStores?: boolean; personalRevenue?: boolean; groups?: StoreGroup[];
+  /** Scope all reads to the supplied stores and expose ungrouped totals for cross-account deduplication. */
+  sourceBreakdown?: boolean;
 }) {
   const { current, previous, chart, storeId } = options;
   const range = { from: [current.from, previous.from, chart.from].sort()[0], to: [current.to, previous.to, chart.to].sort().at(-1)! };
@@ -149,23 +151,31 @@ export async function getParticipationReport(db: SupabaseClient<Database>, userI
   const sources = storeId ? reportingSourceIds(storeId, options.groups ?? []) : undefined;
   const readStoreId = options.includeStores ? undefined : sources;
   const reportStores = readStoreId ? options.stores.filter(s => readStoreId.includes(s.id)) : options.stores;
+  const requestedSources = options.sourceBreakdown ? reportStores.map(store => store.id) : readStoreId;
   const protectedIds = reportStores.filter(s => !readStoreId && options.positiveProfitStores?.has(s.id)).map(s => s.id);
   const carry = !!options.periodSettlement || current.from !== current.to || previous.from !== previous.to;
   // Only financial period views request P&L precision. Revenue-only callers
   // and legacy readers don't need the extra queries for agency rates.
   const sharedPeriod = options.periodSettlement && !readStoreId && reportStores.some(s => (options.percentages.get(s.id) ?? 100) !== 100);
   const [rows, history, salesReport] = await Promise.all([
-    metricsRows(db, userId, range, readStoreId),
+    metricsRows(db, userId, range, requestedSources),
     protectedIds.length || sharedPeriod ? readProfitHistory(db, userId, range, protectedIds, reportStores, options.rates, carry && protectedIds.length > 0)
       : getGoogleSpendEstimates(db, userId, reportStores, range, options.rates).then(estimates => ({ estimates, prior: undefined })),
-    readSalesReport(db, userId, range, readStoreId),
+    readSalesReport(db, userId, range, requestedSources),
   ]);
   const input = { ...options, rows, estimates: history.estimates, sales: salesReport.days,
     profitHistory: history.prior ? history : undefined };
   const report = buildParticipationReport(input);
   const estimatedCosts = rows.some(row => row.date >= current.from && row.date <= current.to && (
     Number(row.supplier_orders_unpriced ?? row.orders_count) > 0 || Number(row.payment_orders_estimated) > 0));
-  return { ...report, estimatedCosts, salesUnavailable: salesReport.unavailable, overview: options.includeStores ? buildStoreOverview(input) : undefined };
+  const overview = options.includeStores ? buildStoreOverview(input) : undefined;
+  // Keep the two Shopify sources of one brand together on its card. The
+  // across-account sum needs each physical shop just once, even in a partial group.
+  const sourceTotals = options.sourceBreakdown ? new Map(
+    (options.groups?.length || !overview ? buildStoreOverview({ ...input, groups: [] }) : overview)
+      .stores.map(store => [store.storeId, store.total] as const)
+  ) : undefined;
+  return { ...report, estimatedCosts, salesUnavailable: salesReport.unavailable, overview, sourceTotals };
 }
 
 /** Split the same evidence by store; do not reprice orders or query each store. */

@@ -24,7 +24,8 @@ function fixture() {
     dashboard_adspend_participation_c:0,dashboard_positive_profit_only_c:true });
   const db = memoryDb({
     shopify_connections:['a','b','c'].map(id=>({id,user_id:id==='c'?'second':'first',shop_name:id,shop_domain:id+'.myshopify.com',
-      reporting_base_currency:'EUR',status:'revoked'})),
+      reporting_base_currency:'EUR',status:id==='a'?'revoked':'active'})),
+    orders:['b','c'].map(id=>({user_id:id==='c'?'second':'first',shopify_connection_id:id,processed_at:new Date(Date.now()-10000).toISOString(),test:false,cancelled_at:null})),
     settings:members.map(user=>({user_id:user.id,currency:'EUR',timezone:'Europe/Lisbon'})),
     daily_metrics:[metric('first','a',60,10),metric('first','b',40,20),metric('second','c',60,90),metric('outsider','other',99999,0)],
   });
@@ -70,7 +71,7 @@ test('anonymous users and members with a forged admin profile cannot access eith
   assert.ok(await open());
 });
 
-test('server reports attributed revenue and ad spend, groups stores, protects net profit and never sends identities or raw data', async()=>{
+test('full revenue determines place while personal amounts retain shares, grouped sources and profit protection', async()=>{
   const db=fixture();
   const report=await readRanking(db,'today');
   assert.equal(report.from,today);
@@ -80,16 +81,24 @@ test('server reports attributed revenue and ad spend, groups stores, protects ne
   assert.equal(a.place,1);
   assert.equal(a.stores.length,1);
   assert.equal(a.stores[0].name,'Studio');
-  assert.equal(a.figures.revenue,50);
+  assert.equal(a.figures.revenue,100);
   assert.equal(a.figures.orders,2);
-  assert.equal(a.figures.spend,15);
-  assert.equal(a.figures.profit,35);
-  assert.equal(a.figures.roas,50/15);
+  assert.equal(a.figures.spend,30);
+  assert.equal(a.figures.profit,70);
+  assert.equal(a.figures.roas,100/30);
+  assert.equal(a.personal.revenue,50);
+  assert.equal(a.personal.profit,35);
+  assert.equal(a.personal.spend,15);
+  assert.equal(a.stores[0].revenue,100);
+  assert.equal(a.stores[0].profit,70);
+  assert.deepEqual(a.stores[0].personal,a.personal);
   assert.equal(a.estimates,true);
-  assert.equal(b.figures.revenue,30);
-  assert.equal(b.figures.spend,0);
-  assert.equal(b.figures.profit,0);
-  assert.equal(b.figures.roas,null);
+  assert.equal(b.figures.revenue,60);
+  assert.equal(b.figures.profit,-30);
+  assert.equal(b.personal.revenue,30);
+  assert.equal(b.personal.spend,0);
+  assert.equal(b.personal.profit,0);
+  assert.equal(b.personal.roas,null);
   assert.equal(c.place,null);
   assert.equal(c.status,'empty');
   assert.doesNotMatch(JSON.stringify(report),/never-show|private.invalid|outsider|shopify_connection_id|user_metadata|myshopify/);
@@ -101,8 +110,36 @@ test('period adjustments match the P&L across days, including negative days',asy
   db.tables.daily_metrics.push(metric('second','c',100,0,dashboardRanges('yesterday','Europe/Lisbon').current.from));
   const result=await readRanking(db,'last7');
   assert.equal(result.accounts[0].name,'second');
-  assert.equal(result.accounts[0].figures.profit,35);
-  assert.equal(result.accounts[0].figures.revenue,80);
+  assert.equal(result.accounts[0].figures.profit,70);
+  assert.equal(result.accounts[0].figures.revenue,160);
+  assert.equal(result.accounts[0].personal.profit,35);
+  assert.equal(result.accounts[0].personal.revenue,80);
+});
+
+test('a shared Shopify source is counted only once across accounts, even when grouped for one account',async()=>{
+  const db=fixture();
+  db.tables.shopify_connections[2].shop_domain='b.myshopify.com';
+  Object.assign(db.tables.daily_metrics[2],metric('second','c',40,20));
+  const result=await readRanking(db,'today');
+  assert.equal(result.accounts[1].figures.revenue,40);
+  assert.deepEqual(result.totals,{revenue:100,profit:70,spend:30});
+  assert.doesNotMatch(JSON.stringify(result),/myshopify|sourceId|domain|synced/);
+});
+
+test('inactive shops do not enter rankings or payloads and recent cancelled or test orders do not count',async()=>{
+  const db=fixture();
+  const old = new Date(Date.now()-75*3600000).toISOString();
+  const row = db.tables.orders[1];
+  db.tables.orders.push({...row,test:true},{...row,cancelled_at:new Date().toISOString()},{...row,user_id:'outsider'});
+  row.processed_at=old;
+  db.tables.shopify_connections[2].shop_name='Never display';
+  const result=await readRanking(db,'month');
+  assert.doesNotMatch(JSON.stringify(result),/Never display/);
+  const inactive=result.accounts.find(r=>r.name==='second');
+  assert.equal(inactive.status,'inactive');
+  assert.equal(inactive.place,null);
+  assert.equal(inactive.figures,null);
+  assert.equal(result.totals.revenue,100);
 });
 
 test('failed reads remain unavailable, pagination covers the entire directory, and ties use profit',async()=>{
