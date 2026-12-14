@@ -24,6 +24,7 @@ export interface SupplierSyncResult {
   paidTotal?: number | null;
   unpaidTotal?: number | null;
   unknownOrders?: number;
+  skippedPrices?: string[];
 }
 
 /** The same operation backs Apply, routine Shopify refreshes and scheduled sync.
@@ -153,7 +154,7 @@ async function runSync(db: DB, userId: string, options: {
   if (storeError) throw storeError;
   if (!store) throw new Error("A loja selecionada não está disponível nesta conta.");
 
-  const [costs, orders, existingProductCosts, existingExact] = await Promise.all([
+  const [sheet, orders, existingProductCosts, existingExact] = await Promise.all([
     options.costs ?? fetchSupplierCosts(connection.url),
     selectAllByUser<Tables<"orders">>(db, "orders", ORDER_COLUMNS, userId,
       (q) => q.eq("shopify_connection_id", storeId)),
@@ -161,7 +162,7 @@ async function runSync(db: DB, userId: string, options: {
     selectAllByUser<Tables<"order_supplier_costs">>(db, "order_supplier_costs", "*", userId,
       (q) => q.eq("shopify_connection_id", storeId)),
   ]);
-  if (!costs) throw new Error("Não consegui ler a sheet. Os custos anteriores foram mantidos.");
+  if (!sheet) throw new Error("Não consegui ler a sheet. Os custos anteriores foram mantidos.");
   const ref = parseSheetRef(connection.url)!;
   const sourceRef = supplierSourceRef(ref);
   // A matching order number cannot identify a store. Never silently move a tab
@@ -172,6 +173,22 @@ async function runSync(db: DB, userId: string, options: {
   if (existingExact.length && ((!saved?.storeId || saved.url !== connection.url) ||
     existingExact.some((r) => r.source_ref && r.source_ref !== sourceRef))) {
     throw new Error("Esta loja tem custos de outro separador ou sem origem confirmada. É necessário rever esse histórico antes de trocar a ligação; os custos foram mantidos.");
+  }
+  // Only an established tab can refresh independent, explicitly priced orders
+  // while a supplier fixes a bad row. Never choose between duplicate prices.
+  // Manual imports, payment totals and structural errors remain strict.
+  let costs = sheet;
+  const rejected = new Set(sheet.rejectedPrices);
+  if (sheet.errors.length) {
+    if (!options.automatic || saved?.url !== connection.url ||
+        !existingExact.some(r => r.source_ref === sourceRef) ||
+        sheet.errors.length !== sheet.rejectedPrices?.length ||
+        sheet.summaryRows?.some(r => r.order) || sheet.outOfStockOrders?.length)
+      throw new Error(sheet.errors.join(" "));
+    const byOrder = new Map([...sheet.byOrder].filter(([number]) => !rejected.has(number)));
+    if (!byOrder.size || [...byOrder.values()].some(r => !r.currency))
+      throw new Error(sheet.errors.join(" "));
+    costs = { ...sheet, byOrder, errors: [], paidTotal: null, unpaidTotal: null };
   }
   const items = await selectAllIn<Tables<"order_line_items">>(db, "order_line_items",
     "order_id,shopify_product_id,quantity,current_quantity", userId, "order_id", orders.map((o) => o.id));
@@ -206,7 +223,6 @@ async function runSync(db: DB, userId: string, options: {
     { ...row, currency: supplierRowCurrency(row, costs, settings.currency) });
   // Validate the current sheet independently; remembered rows must not hide an
   // empty or invalid supplier response.
-  if (costs.errors.length) throw new Error(costs.errors.join(" "));
   if (!costs.byOrder.size && !costs.outOfStockOrders?.length) throw new Error("A sheet não tem encomendas com custo. Os custos anteriores foram mantidos.");
   // Sheet totals of eligible EU orders include the fee; learn prices without it.
   const plan = buildSupplierPlan({ ...costs, byOrder: remembered, outOfStockOrders: [...outOfStock] }, orders, items, storeId, settings.timezone,
@@ -262,5 +278,5 @@ async function runSync(db: DB, userId: string, options: {
   }
   return { changed, refreshed: mustRefresh && options.refresh !== false, productsUpdated: new Set(rows.map((r) => r.shopify_product_id)).size,
     matchedOrders: plan.exact.filter((r) => costs.byOrder.has(r.order) || costs.outOfStockOrders?.includes(r.order)).length, paidTotal: costs.paidTotal, unpaidTotal: costs.unpaidTotal,
-    unknownOrders: plan.unknownOrders.length };
+    unknownOrders: plan.unknownOrders.length, ...(rejected.size ? { skippedPrices: [...rejected] } : {}) };
 }

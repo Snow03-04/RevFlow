@@ -65,6 +65,19 @@ test('COGS Impact with EU fees follows ownership like merchandise COGS, in whole
   }
 });
 
+test('one EU fee inside a shared order is halved alongside merchandise, with no second deduction',()=>{
+  const {projectParticipationDays}=require('../src/lib/trackers/pnl-projection.ts');
+  const {pnlShares,participationKey}=require('../src/lib/dashboard/store-participation.ts');
+  const share=pnlShares({[participationKey('s')]:50},'s');
+  const {days:[p]}=projectParticipationDays([{...metric,product_cost:35,eu_order_fees:5}],[],new Map([['s',1]]),new Map([['s',share]]),Array(12).fill(fees()));
+  const month=summariseMonth(10,[{participation:p.participation,grossRevenue:p.gross_revenue,refunds:p.refunds,cogs:p.cogs,euOrderFees:p.eu_order_fees,adspendFb:p.adspend_fb,adspendGoogle:0,orders:p.orders}],fees());
+  assert.equal(month.cogs,15);
+  assert.equal(month.euOrderFees,2.5);
+  assert.equal(month.profit,27.5);
+  assert.equal(month.cogImpactPct,.30);
+  assert.equal(month.cogImpactWithEuFeesPct,.35);
+});
+
 test('dashboard and P&L show COGS Impact with and without EU fees together',async(t)=>{
   const React=require('react');
   const {renderToStaticMarkup}=require('react-dom/server');
@@ -92,7 +105,9 @@ test('dashboard and P&L show COGS Impact with and without EU fees together',asyn
   assert.match(annual,/COGS Impact<\/p><p[^>]*>45\.0%<\/p>/);
   assert.match(annual,/COGS Impact c\/ taxas UE<\/p><p[^>]*>47\.0%<\/p>/);
   const monthCells=[...annual.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(m=>m[1]);
-  assert.deepEqual(monthCells.slice(monthCells.indexOf('Novembro')+6,monthCells.indexOf('Novembro')+9),['50.0%','52.0%','€4.00']);
+  assert.deepEqual(monthCells.slice(monthCells.indexOf('Novembro')+6,monthCells.indexOf('Novembro')+10),['50.0%','52.0%','€100.00','€4.00']);
+  assert.match(annual,/COGS sem taxas UE<\/p><p[^>]*>€180\.00<\/p>/);
+  assert.match(annual,/Taxas UE<\/p><p[^>]*>€8\.00<\/p>/);
 
   const server=require('../src/lib/supabase/server.ts');
   const report=require('../src/lib/dashboard/report.ts');

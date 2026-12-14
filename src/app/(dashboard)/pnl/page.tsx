@@ -78,6 +78,12 @@ export default async function PnlPage({
   const currency = settings.currency;
   const shares = new Map(stores.map((s) => [s.id, pnlShares(user.user_metadata ?? {}, reportingStoreId(s.id, groups), store?.id)]));
   const personal = [...shares.values()].some((s) => s.profit !== 1 || s.expenses !== 1 || s.ads !== 1);
+  const partialStores = reportingStores.flatMap((s) => {
+    const share = shares.get(s.id);
+    if (!share || (share.profit === 1 && !share.profitBeforeAds)) return [];
+    const percent = share.profit.toLocaleString("pt-PT", { style: "percent", maximumFractionDigits: 2 });
+    return [`${storeLabel(s.shop_name, s.shop_domain)} · ${percent}${share.profitBeforeAds ? " antes da publicidade" : ""}`];
+  });
   const defaultFees: PnlFees = {
     feeFb: Number(settings.agency_fee_fb),
     feeGoogle: Number(settings.agency_fee_google),
@@ -141,6 +147,10 @@ export default async function PnlPage({
       {view !== "settings" && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-4 py-3 text-xs">
         <span className="font-medium text-primary">Taxas Shopify automáticas</span>
         {personal && <p className="w-full text-muted-foreground">
+          {partialStores.length > 0 && <span className="private-figure mb-1 block font-medium text-foreground">
+            {partialStores.join("  /  ")}
+            {partialStores.length < reportingStores.length && "  /  Restantes lojas · 100%"}
+          </span>}
           A receita e o lucro seguem a tua participação em cada loja. Os custos e a publicidade seguem as percentagens que pagas.
           A margem e o ROAS usam os teus valores. As encomendas são contadas por inteiro.
         </p>}
@@ -214,6 +224,6 @@ export default async function PnlPage({
       });
       months.push(summariseMonth(m, rows, feesByMonth[m - 1]));
     }
-    return <PnlDashboard months={months} currency={currency} />;
+    return <PnlDashboard months={months} currency={currency} personal={!store} />;
   }
 }

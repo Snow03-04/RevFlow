@@ -57,11 +57,39 @@ test('source currency conversion happens before combining a brand', () => {
   assert.equal(report.comparison.current.adSpend,40);
 });
 
+test('combined P&L applies ownership to both sources of a brand and keeps other stores whole', async()=>{
+  const db=memoryDb({settings:[{user_id:'u',currency:'EUR'}],shopify_connections:stores.map(s=>({...s,user_id:'u',reporting_base_currency:'EUR'})),
+    daily_metrics:[metric('old',100,20),metric('new',200,0),metric('other',100,10)]});
+  const fees=Array.from({length:12},()=>({feeFb:0,feeGoogle:0,txFee:0,paymentPct:0}));
+  const half={profit:.5,expenses:.5,ads:.5,revenue:.5,personalRatios:true};
+  const report=await getPnlSheetReport(db,'u',current,'EUR',stores,new Map([['old',half],['new',half]]),fees);
+  const row=report.days[0];
+  assert.equal(row.gross_revenue,250);
+  assert.equal(row.adspend_google,20);
+  assert.equal(row.orders,3);
+  assert.equal(row.participation.profit,95+60);
+  assert.deepEqual(db.writes,[]);
+});
+
+test('combined P&L at 100% preserves fractional cents and estimates only missing payment fees', async()=>{
+  const db=memoryDb({settings:[{user_id:'u',currency:'EUR'}],shopify_connections:stores.map(s=>({...s,user_id:'u',reporting_base_currency:'EUR'})),
+    daily_metrics:[{...metric('old',10.01,0),payment_fees:null},{...metric('other',100,0),payment_fees:1}]});
+  const fees=Array.from({length:12},()=>({feeFb:0,feeGoogle:0,txFee:0,paymentPct:.02}));
+  const report=await getPnlSheetReport(db,'u',current,'EUR',stores,new Map(),fees);
+  const row=report.days[0];
+  assert.ok(Math.abs(row.cogs-33.003)<1e-8);
+  assert.ok(Math.abs(row.payment_fees-1.2002)<1e-8);
+  assert.ok(Math.abs(row.participation.profit-(110.01-33.003-1.2002))<1e-8);
+  assert.deepEqual(db.writes,[]);
+});
+
 test('P&L selected brand reads only its two owned sources with source-specific FX', async()=>{
   const db=memoryDb({settings:[{user_id:'u',currency:'EUR'}],shopify_connections:stores.map(s=>({...s,user_id:'u',reporting_base_currency:'EUR'})),
     daily_metrics:[metric('old',100,20),metric('new',200,0),metric('other',999,10),{...metric('foreign',9999,100),user_id:'other'}]});
   const fees=Array.from({length:12},()=>({feeFb:0,feeGoogle:0,txFee:0,paymentPct:0}));
-  const report=await getPnlSheetReport(db,'u',current,'EUR',stores,new Map(),fees,'old',['old','new','foreign']);
+  const half={profit:.5,expenses:.5,ads:.5,revenue:.5,personalRatios:true};
+  const report=await getPnlSheetReport(db,'u',current,'EUR',stores,new Map([['old',half],['new',half]]),fees,'old',['old','new','foreign']);
+  assert.equal(report.days[0].participation.profit,190);
   assert.equal(report.days[0].gross_revenue,300);assert.equal(report.days[0].adspend_google,20);assert.equal(report.days[0].orders,2);
   assert.deepEqual(db.writes,[]);
 });

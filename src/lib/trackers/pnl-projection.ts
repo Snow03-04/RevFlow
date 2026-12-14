@@ -157,9 +157,7 @@ export async function getPnlSheetReport(db: SupabaseClient<Database>, userId: st
   const [metrics, rates] = await Promise.all([readPnlMetrics(db, userId, range, storeId, ownedSources),
     getStoreFxRates(db, userId, iso, settings?.fx_rate_override, true, settings?.currency ?? iso)]);
   const estimates = await getGoogleSpendEstimates(db, userId, ownedSources ? stores.filter(s => ownedSources.includes(s.id)) : stores, range, rates, ownedSources ? undefined : storeId);
-  if (!storeId && [...shares.values()].some((s) => s.profit !== 1 || s.expenses !== 1 || s.ads !== 1))
-    return projectParticipationDays(metrics, estimates, rates, shares, feesByMonth);
-  const googleEstimates: Record<string, number> = {};
-  for (const row of estimates) googleEstimates[row.date] = round2((googleEstimates[row.date] ?? 0) + row.amount);
-  return { days: projectPnlDays(metrics, rates), googleEstimates };
+  // Retain full precision and per-source fee fallbacks in both views. Selecting
+  // a brand always shows 100% of its sources regardless of personal shares.
+  return projectParticipationDays(metrics, estimates, rates, storeId ? new Map() : shares, feesByMonth);
 }

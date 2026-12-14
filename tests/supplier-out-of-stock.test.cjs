@@ -24,6 +24,17 @@ const fixture=()=>({settings:[{user_id:'u',currency:'EUR',timezone:'UTC',default
   products:[{user_id:'u',shopify_connection_id:'s',shopify_product_id:'p',shopify_variant_id:'v',cost:9}],
 });
 
+test('pending dashes let priced orders sync without treating a missing quote as zero',()=>{
+  const costs=parseSupplierCsv('order,total cost,payment status\n#1018,$25.93,paid\n#1019,-,\n#1034, — ,\n#1035,$14.30,');
+  assert.deepEqual(costs.errors,[]);
+  assert.deepEqual(costs.unpricedOrders,['1019','1034']);
+  assert.deepEqual(costs.outOfStockOrders,[]);
+  assert.deepEqual([...costs.byOrder.keys()],['1018','1035']);
+  assert.equal(costs.paidTotal,25.93);
+  assert.equal(costs.unpaidTotal,14.30);
+  assert.ok(parseSupplierCsv('order,cost\n#1019,-20').errors.length);
+});
+
 test('Out of stock is an unpriced order, not a zero invoice, invalid sheet or supplier debt',()=>{
   const costs=parseSupplierCsv(csv);
   assert.deepEqual(costs.errors,[]);

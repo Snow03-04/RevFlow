@@ -19,9 +19,11 @@ import { cn } from "@/lib/utils";
 export function PnlDashboard({
   months,
   currency,
+  personal = false,
 }: {
   months: MonthSummary[];
   currency: string;
+  personal?: boolean;
 }) {
   const totals = months.reduce(
     (a, m) => {
@@ -45,7 +47,7 @@ export function PnlDashboard({
     { label: "Gross Revenue", value: money(totals.gross, currency) },
     { label: "Net Revenue", value: money(totals.net, currency) },
     {
-      label: "Total Profit",
+      label: personal ? "O meu lucro" : "Total Profit",
       value: money(totals.profit, currency),
       cls: bandText[marginBand(marginPct)],
     },
@@ -58,12 +60,13 @@ export function PnlDashboard({
     { label: "Total Adspend", value: money(totals.adspend, currency) },
     { label: "COGS Impact", value: pct(cogImpactPct) },
     { label: "COGS Impact c/ taxas UE", value: pct(cogImpactWithEuFeesPct) },
+    { label: "COGS sem taxas UE", value: money(totals.cogs, currency) },
     { label: "Taxas UE", value: money(totals.euOrderFees, currency) },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {kpis.map((k) => (
           <Card key={k.label} className="p-4">
             <p className="text-xs font-medium text-muted-foreground">{k.label}</p>
@@ -84,11 +87,12 @@ export function PnlDashboard({
               <TableHead>Mês</TableHead>
               <TableHead className="text-right">Gross</TableHead>
               <TableHead className="text-right">Net</TableHead>
-              <TableHead className="text-right">Profit</TableHead>
+              <TableHead className="text-right">{personal ? "O meu lucro" : "Profit"}</TableHead>
               <TableHead className="text-right">Margin</TableHead>
               <TableHead className="text-right">ROAS</TableHead>
               <TableHead className="text-right">COGS Impact</TableHead>
               <TableHead className="text-right">COGS Impact c/ taxas UE</TableHead>
+              <TableHead className="text-right">COGS sem taxas UE</TableHead>
               <TableHead className="text-right">Taxas UE</TableHead>
             </TableRow>
           </TableHeader>
@@ -121,6 +125,7 @@ export function PnlDashboard({
                   <TableCell className="text-right tabular-nums">
                     {pct(m.cogImpactWithEuFeesPct)}
                   </TableCell>
+                  <TableCell className="text-right tabular-nums">{money(m.cogs, currency)}</TableCell>
                   <TableCell className="text-right tabular-nums">{money(m.euOrderFees ?? 0, currency)}</TableCell>
                 </TableRow>
               );

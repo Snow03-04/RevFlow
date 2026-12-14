@@ -358,7 +358,7 @@ export function PnlSheet({
 
       <p className="text-xs text-muted-foreground">{personal
         ? (showAllocation ? "A coluna Repartição mostra a diferença entre os custos que pagas e os que entram na divisão do lucro. Esse valor já está incluído no teu lucro." : "O lucro soma a tua parte do resultado de cada loja.")
-        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS usam os custos guardados do fornecedor e incluem estimativas quando esses custos faltam. As taxas UE (5 € por encomenda elegível, 3 € antes de 23/10) aparecem separadas dos COGS: o COG % não as conta e o COG % c/ UE soma-as. <a href={`/cogs-audit${storeId ? `?store=${storeId}` : ""}`} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
+        : "Lucro = receita líquida − custos + câmbio/disputas."} Os COGS incluem estimativas quando falta o preço do fornecedor. Nas lojas com a opção ativa, separamos do total da folha até 5 € por encomenda com destino à UE (3 € antes de 23/10/2026). Cada taxa conta uma vez. Nos rácios, o COG % não as conta e o COG % c/ UE soma-as. <a href={`/cogs-audit${storeId ? `?store=${storeId}` : ""}`} className="text-primary underline">Ver origem dos custos</a>. Os valores noutra moeda são convertidos para este relatório.</p>
       <div className="max-h-[72vh] overflow-auto rounded-xl border border-border scrollbar-thin">
         <table className="w-full min-w-[1180px] border-collapse text-xs">
           <thead>
@@ -368,7 +368,7 @@ export function PnlSheet({
               <th className="px-2 py-2 text-right text-sky-400">Gross Rev</th>
               <th className="px-2 py-2 text-right text-sky-400">Refunds</th>
               <th className="px-2 py-2 text-right">Net Rev</th>
-              <th className="border-l border-border/60 px-2 py-2 text-right text-sky-400">COGS</th>
+              <th className="border-l border-border/60 px-2 py-2 text-right text-sky-400">COGS sem taxas UE</th>
               <th className="px-2 py-2 text-right" title="Taxa de 5 € por encomenda elegível, 3 € antes de 23/10 (já incluída no valor da sheet), separada dos COGS">Taxas UE</th>
               <th className="px-2 py-2 text-right text-sky-400">Ad FB</th>
               <th className="px-2 py-2 text-right text-sky-400">Ad Google</th>
@@ -378,7 +378,7 @@ export function PnlSheet({
               <th className="px-2 py-2 text-right" title="Diferença entre vendas contabilizadas e valores liquidados; inclui disputas na data do débito">Câmbio / disputas</th>
               <th className="px-2 py-2 text-right">Total Costs</th>
               {showAllocation && <th className="px-2 py-2 text-right">Repartição</th>}
-              <th className="border-l border-border/60 px-2 py-2 text-right">Profit</th>
+              <th className="border-l border-border/60 px-2 py-2 text-right">{readOnly && !storeId ? "O meu lucro" : "Profit"}</th>
               <th className="px-2 py-2 text-right">Margin</th>
               <th className="px-2 py-2 text-right" title="COGS ÷ receita líquida, sem as taxas UE">COG %</th>
               <th className="px-2 py-2 text-right" title="(COGS + taxas UE) ÷ receita líquida">COG % c/ UE</th>

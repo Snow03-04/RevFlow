@@ -170,6 +170,24 @@ test('A failed recompute is retried even after costs were saved; another store i
   assert.equal(supplierConnection(db.tables.settings[0].supplier_sheet_url).pendingRefresh,false);
 });
 
+test('only an established automatic sync isolates bad prices, with no partial payable total', async () => {
+  const db=memoryDb(source());
+  const costs=parseSupplierCsv('1,€20,paid\n2,€18,paid\n2,€13,paid\n3,#13.5,\n4,€21,');
+  await assert.rejects(syncSupplierCosts(db,'u',{automatic:true,costs,refresh:false}),/repetida/);
+  db.tables.order_supplier_costs.push({user_id:'u',shopify_connection_id:'s',order_number:'2',cost:19,currency:'EUR',source_ref:'test-sheet:7',paid:true});
+  await assert.rejects(syncSupplierCosts(db,'u',{storeId:'s',costs,refresh:false}),/repetida/);
+  assert.equal(db.writes.length,0);
+  const result=await syncSupplierCosts(db,'u',{automatic:true,costs,refresh:false});
+  assert.deepEqual(result.skippedPrices,['2','3']);
+  assert.equal(result.paidTotal,null);
+  assert.equal(result.unpaidTotal,null);
+  assert.equal(result.matchedOrders,2);
+  assert.equal(costs.errors.length,2);
+  assert.deepEqual(db.tables.order_supplier_costs.map(r=>[r.order_number,r.cost]).sort(),[['1',20],['2',19],['4',21]]);
+  const badCurrency=parseSupplierCsv('order,cost,currency\n1,$11,EUR\n4,€17,EUR');
+  await assert.rejects(syncSupplierCosts(db,'u',{automatic:true,costs:badCurrency,refresh:false}),/Moeda/);
+});
+
 test('Invalid sheets fail before changing the binding or confirmed costs', async () => {
   const db=memoryDb(source());
   await assert.rejects(syncSupplierCosts(db,'u',{automatic:true,costs:parseSupplierCsv('1,€12,paid\n1,€13,paid')}),/repetida/);

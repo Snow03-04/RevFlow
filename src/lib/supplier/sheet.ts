@@ -27,6 +27,8 @@ export interface SupplierCosts {
   unpaidCount: number;
   currency: string | null;
   errors: string[];
+  /** One entry per isolated invalid price or conflicting duplicate, including repeats. */
+  rejectedPrices?: string[];
   unpricedOrders: string[];
   /** Explicitly unavailable quotes use a 30% sales estimate, never a zero cost. */
   outOfStockOrders?: string[];
@@ -183,6 +185,7 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
   let paidCount = 0;
   let unpaidCount = 0;
   const errors: string[] = [];
+  const rejectedPrices: string[] = [];
   const unpricedOrders: string[] = [];
   const outOfStockOrders = new Set<string>();
   const currencies = new Set<string>();
@@ -225,12 +228,15 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
       clearBlock();
       continue;
     }
-    if (!rawCost) {
+    // A standalone dash in a supplier's cost column is a pending quote.
+    // Keep an earlier invoice if present. Signed amounts still fail validation.
+    if (!rawCost || /^[-–—]$/.test(rawCost)) {
       unpricedOrders.push(order);
       clearBlock();
       continue;
     }
     if (cost == null) {
+      rejectedPrices.push(order);
       errors.push(`Custo inválido na encomenda ${order}.`);
       clearBlock();
       continue;
@@ -262,6 +268,7 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
 
     const previous = byOrder.get(order);
     if (previous && (previous.cost !== cost || previous.paid !== paid || previous.currency !== currency)) {
+      rejectedPrices.push(order);
       errors.push(
         `A encomenda ${order} aparece repetida com valores diferentes.`,
       );
@@ -297,6 +304,7 @@ export function parseSupplierCsv(text: string): SupplierCosts | null {
     unpaidCount,
     currency: currencies.size === 1 ? [...currencies][0] : null,
     errors,
+    ...(rejectedPrices.length ? { rejectedPrices } : {}),
     unpricedOrders,
     outOfStockOrders: [...outOfStockOrders],
     summaryRows,
