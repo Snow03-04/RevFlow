@@ -163,7 +163,9 @@ export async function getParticipationReport(db: SupabaseClient<Database>, userI
   const input = { ...options, rows, estimates: history.estimates, sales: salesReport.days,
     profitHistory: history.prior ? history : undefined };
   const report = buildParticipationReport(input);
-  return { ...report, salesUnavailable: salesReport.unavailable, overview: options.includeStores ? buildStoreOverview(input) : undefined };
+  const estimatedCosts = rows.some(row => row.date >= current.from && row.date <= current.to && (
+    Number(row.supplier_orders_unpriced ?? row.orders_count) > 0 || Number(row.payment_orders_estimated) > 0));
+  return { ...report, estimatedCosts, salesUnavailable: salesReport.unavailable, overview: options.includeStores ? buildStoreOverview(input) : undefined };
 }
 
 /** Split the same evidence by store; do not reprice orders or query each store. */
