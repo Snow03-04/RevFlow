@@ -44,19 +44,19 @@ test('admin page authenticates before both views, with only allowlisted periods 
 test('anonymous users and members with a forged admin profile cannot access either admin view', async t=>{
   const auth = require('../src/lib/supabase/server.ts');
   const service = require('../src/lib/supabase/admin.ts');
-  let user = null, role = 'member', reads = 0;
+  let user = null, role = 'member', subject = 'self', reads = 0;
   t.mock.method(auth, 'getAuthenticatedUser', async()=>user);
   t.mock.method(service, 'createAdminClient', ()=>({
     rpc:async(name, args)=>{
       assert.equal(name, 'revflow_account');
       assert.equal(args.p_user_id, 'self');
-      return {data:{role},error:null};
+      return {data:{role, user_id:subject},error:null};
     },
     auth:{admin:{listUsers:()=>{reads++; throw Error('forbidden')}}},
   }));
   const page = require('../src/app/admin/page.tsx').default;
   const open = view=>page({searchParams:Promise.resolve({view,period:'month'})});
-  for (const view of [undefined, 'gestao']) {
+  for (const view of [undefined, 'gestao', 'apoio']) {
     user=null;
     await assert.rejects(open(view), err=>err.digest?.includes(';/login?redirectTo=%2Fadmin;'));
     user={id:'self', user_metadata:{role:'admin', is_admin:true}};
@@ -64,6 +64,9 @@ test('anonymous users and members with a forged admin profile cannot access eith
   }
   assert.equal(reads,0);
   role = 'admin';
+  subject = 'someone-else';
+  await assert.rejects(open('gestao'), err=>err.digest?.includes(';/dashboard;'));
+  subject = 'self';
   assert.ok(await open());
 });
 

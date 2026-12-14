@@ -1,17 +1,83 @@
-import { ShieldCheck, Users, CreditCard, MessageSquare } from "lucide-react";
-import { billingRpc } from "@/lib/billing/server";
+import "server-only";
+import { MessagesSquare, ScrollText, Settings2 } from "lucide-react";
+import { billingRpc, requireAdmin } from "@/lib/billing/server";
 import { billingReady } from "@/lib/billing/stripe";
-import { findPlan } from "@/lib/billing/plans";
+import { PLANS } from "@/lib/billing/plans";
+import { Members, type Member } from "@/components/admin/members";
+import base from "@/components/admin/ranking.module.css";
+import s from "@/components/admin/members.module.css";
 import { updateAdminAction } from "./actions";
-type Member={id:string;email:string;name:string|null;role:string;complimentary:boolean;plan:string|null;status:string;paid_until:string|null;cancel_at_period_end:boolean};
-type Contact={id:string;name:string;email:string;subject:string;message:string;status:string;created_at:string};
-type Overview={members:Member[];contacts:Contact[];audit:{actor:string;target:string;action:string;created_at:string}[]};
-export async function Management() {
-  const data=await billingRpc<Overview>("revflow_admin_overview"); const ready=billingReady(); const paid=data.members.filter(m=>m.status==="active"&&m.paid_until&&Date.parse(m.paid_until)>Date.now()); const open=data.contacts.filter(c=>c.status==="open");
-  const status=(m:Member)=>m.role==="admin"?"Administrador":m.complimentary?"Acesso incluído":m.status==="active"&&m.paid_until&&Date.parse(m.paid_until)>Date.now()?"Subscrição ativa":"Sem subscrição ativa";
-  return <main className="mx-auto max-w-7xl space-y-8 px-5 py-10"><div><p className="text-xs uppercase tracking-[.2em] text-primary">REVFLOW · ADMIN</p><h1 className="mt-3 text-3xl font-semibold tracking-tight">O teu negócio, por dentro.</h1><p className="mt-2 text-sm text-muted-foreground">Contas, subscrições e pedidos de apoio. A classificação financeira está disponível apenas para administradores.</p></div><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[[Users,"Contas registadas",data.members.length],[CreditCard,"Subscrições pagas ativas",paid.length],[ShieldCheck,"Administradores",data.members.filter(m=>m.role==="admin").length],[MessageSquare,"Pedidos por tratar",open.length]].map(([Icon,label,value])=>{const I=Icon as typeof Users;return <section key={String(label)} className="rounded-xl border border-border bg-card p-5"><div className="flex justify-between text-sm text-muted-foreground">{String(label)}<I size={18}/></div><strong className="mt-4 block text-3xl font-semibold">{String(value)}</strong></section>;})}</div>
-  <section className="rounded-xl border border-border bg-card p-6"><h2 className="font-semibold">Preparação do lançamento</h2><p className="mt-2 text-sm text-muted-foreground">{ready?"Pagamentos configurados. A confirmação de cada subscrição é feita pela Stripe.":"As cobranças estão desativadas. Completa estes passos antes de abrir as subscrições."}</p><ul className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><li>{process.env.STRIPE_SECRET_KEY?"✓":"○"} Conta Stripe e pagamentos configurados</li><li>{process.env.STRIPE_WEBHOOK_SECRET?"✓":"○"} Confirmação segura de pagamentos</li><li>{process.env.REVFLOW_LEGAL_NAME&&process.env.REVFLOW_LEGAL_ADDRESS?"✓":"○"} Identificação legal e morada do prestador</li><li>{process.env.REVFLOW_SUPPORT_EMAIL?"✓":"○"} Email público de apoio (formulário já disponível)</li></ul><p className="mt-4 text-xs text-muted-foreground">Mensal: 6,95 € · Trimestral: 14,95 € · Anual: 44,95 €. Todos com renovação automática.</p></section>
-  <section className="overflow-hidden rounded-xl border border-border bg-card"><div className="border-b border-border p-6"><h2 className="text-lg font-semibold">Utilizadores e acesso</h2><p className="mt-1 text-xs text-muted-foreground">As contas anteriores ao lançamento mantêm o acesso incluído. Retirar esse acesso não cancela uma subscrição paga.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-muted/50 text-xs text-muted-foreground"><tr>{["Conta","Acesso","Plano","Fim do período","Gestão"].map(t=><th key={t} className="px-6 py-4 font-medium">{t}</th>)}</tr></thead><tbody>{data.members.map(m=><tr key={m.id} className="border-t border-border"><td className="px-6 py-4"><strong className="font-medium">{m.name??"Utilizador"}</strong><span className="mt-1 block text-xs text-muted-foreground">{m.email}</span></td><td className="px-6 py-4"><span className={`rounded-full px-2 py-1 text-xs ${m.role==="admin"?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{status(m)}</span></td><td className="px-6 py-4 text-xs">{findPlan(m.plan)?.name??"—"}{m.cancel_at_period_end&&<span className="block text-muted-foreground">Renovação cancelada</span>}</td><td className="px-6 py-4 text-xs">{m.paid_until?new Date(m.paid_until).toLocaleDateString("pt-PT"):"—"}</td><td className="px-6 py-4">{m.role!=="admin"&&<form action={updateAdminAction}><input type="hidden" name="target" value={m.id}/><input type="hidden" name="action" value={m.complimentary?"revoke_access":"grant_access"}/><button className="rounded-md border border-border px-3 py-2 text-xs hover:bg-muted">{m.complimentary?"Retirar acesso incluído":"Oferecer acesso"}</button></form>}</td></tr>)}</tbody></table></div></section>
-  <section className="rounded-xl border border-border bg-card p-6"><h2 className="text-lg font-semibold">Pedidos de apoio e privacidade</h2><p className="mt-1 text-xs text-muted-foreground">As mensagens ficam aqui. Não é enviado qualquer email automático. Usa o contacto indicado pelo cliente para responder.</p>{!data.contacts.length?<p className="py-10 text-center text-sm text-muted-foreground">Ainda não há mensagens.</p>:<div className="mt-5 space-y-3">{data.contacts.map(c=><details key={c.id} className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium">{c.status==="open"?"● ":"✓ "}{c.subject} · {c.name}<span className="ml-3 text-xs font-normal text-muted-foreground">{new Date(c.created_at).toLocaleDateString("pt-PT")}</span></summary><p className="mt-3 text-xs text-muted-foreground">{c.email} · Referência {c.id}</p><p className="my-4 whitespace-pre-wrap break-words text-sm leading-relaxed">{c.message}</p>{c.status==="open"&&<form action={updateAdminAction}><input type="hidden" name="target" value={c.id}/><input type="hidden" name="action" value="resolve_contact"/><button className="rounded-md border border-border px-3 py-2 text-xs">Marcar como tratado</button></form>}</details>)}</div>}</section>
-  <details className="rounded-xl border border-border p-5"><summary className="cursor-pointer text-sm font-medium">Registo de ações administrativas</summary><div className="mt-4 space-y-2">{data.audit.map((a,i)=><p key={i} className="break-all text-xs text-muted-foreground">{new Date(a.created_at).toLocaleString("pt-PT")} · {data.members.find(m=>m.id===a.actor)?.email??a.actor} · {a.action} · {data.members.find(m=>m.id===a.target)?.email??a.target}</p>)}{!data.audit.length&&<p className="text-xs text-muted-foreground">Sem ações registadas.</p>}</div></details></main>;
+
+type Contact = { id: string; name: string; email: string; subject: string; message: string; status: string; created_at: string };
+type Overview = {
+  members: Member[];
+  contacts: Contact[];
+  audit: { actor: string; target: string; action: string; created_at: string }[];
+};
+const actionNames: Record<string, string> = {
+  grant_access: "Atribuiu acesso incluído", revoke_access: "Retirou acesso incluído", resolve_contact: "Tratou um pedido",
+};
+const timestamp = (value: string) => new Date(value).toLocaleString("pt-PT", {
+  timeZone: "Europe/Lisbon", dateStyle: "short", timeStyle: "short",
+});
+
+function Support({ contacts }: { contacts: Contact[] }) {
+  const count = contacts.filter(c=>c.status === "open").length;
+  return <main className={base.board}>
+    <div className={base.tools}>
+      <div>
+        <span className={base.kicker}><MessagesSquare size={15}/> Administração</span>
+        <h1>Apoio e privacidade</h1>
+      </div>
+      <span className={s.status} data-kind="admin">{count} {count === 1 ? "pedido aberto" : "pedidos abertos"}</span>
+    </div>
+    <p className={s.info}>Usa o contacto indicado para responder. Marcar um pedido como tratado não envia emails.</p>
+    {!contacts.length && <p className={s.empty}>Ainda não há mensagens.</p>}
+    {contacts.map(c=><details key={c.id} className={s.drawer}>
+      <summary><span className={s.status} data-kind={c.status === "open" ? "active" : "inactive"}>{c.status === "open" ? "Aberto" : "Tratado"}</span>
+        <strong>{c.subject}</strong><span>{c.name} · {timestamp(c.created_at)}</span>
+      </summary>
+      <div>
+        <p>{c.email} · Referência {c.id}</p>
+        <p className={s.message}>{c.message}</p>
+        {c.status === "open" && <form action={updateAdminAction}>
+          <input type="hidden" name="target" value={c.id}/><input type="hidden" name="action" value="resolve_contact"/>
+          <button type="submit">Marcar como tratado</button>
+        </form>}
+      </div>
+    </details>)}
+  </main>;
+}
+
+export async function Management({ support }: { support: boolean }) {
+  await requireAdmin();
+  const data = await billingRpc<Overview>("revflow_admin_overview");
+  if (support) return <Support contacts={data.contacts}/>;
+  const labels = new Map(data.members.map(m=>[m.id, m.email || m.name || "Conta"]));
+  const setup = [
+    [!!process.env.STRIPE_SECRET_KEY, "Pagamentos Stripe"],
+    [!!process.env.STRIPE_WEBHOOK_SECRET, "Confirmação de pagamentos"],
+    [!!(process.env.REVFLOW_LEGAL_NAME && process.env.REVFLOW_LEGAL_ADDRESS), "Identificação e morada do prestador"],
+    [!!process.env.REVFLOW_SUPPORT_EMAIL, "Email de apoio"],
+  ] as const;
+  return <main className={base.board}>
+    <Members members={data.members} checkedAt={Date.now()} updateAction={updateAdminAction}/>
+    <details className={s.drawer}>
+      <summary><ScrollText size={17}/>Registo de ações administrativas</summary>
+      <div>
+        {data.audit.map((a,i)=><p key={i}>
+          {timestamp(a.created_at)} · {labels.get(a.actor) || "Administrador"} · {actionNames[a.action] || "Ação administrativa"} · {labels.get(a.target) || a.target}
+        </p>)}
+        {!data.audit.length && <p>Sem ações registadas.</p>}
+      </div>
+    </details>
+    <details className={s.drawer}>
+      <summary><Settings2 size={17}/>Subscrições e configuração</summary>
+      <div>
+        <p>{billingReady() ? "Pagamentos configurados. A Stripe confirma as subscrições." : "As cobranças estão desativadas."}</p>
+        {setup.map(([ready, label])=><p key={label}>{ready ? "✓" : "○"} {label}</p>)}
+        <p>{PLANS.map(plan=>plan.name+" "+plan.price+" €").join(" · ")}. Renovação automática.</p>
+      </div>
+    </details>
+  </main>;
 }

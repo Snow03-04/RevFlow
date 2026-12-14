@@ -70,6 +70,11 @@ export async function updateSession(request: NextRequest) {
   const finalize = (result: NextResponse) => {
     response.cookies.getAll().forEach(cookie => result.cookies.set(cookie));
     result.headers.set("Cache-Control", "private, no-store");
+    if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+      result.headers.set("CDN-Cache-Control", "no-store");
+      result.headers.set("Netlify-CDN-Cache-Control", "no-store");
+      result.headers.set("X-Robots-Tag", "noindex, nofollow");
+    }
     return result;
   };
 

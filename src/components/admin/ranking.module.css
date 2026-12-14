@@ -1,4 +1,4 @@
-.shell,.management{min-height:100vh}
+.shell{min-height:100vh}
 .shell{background:radial-gradient(ellipse at 50% 0%,#181821 0,transparent 56%),#08090d;color:#f5f5f7;--line:#ffffff13;--dim:#a1a5b2;--green:#62e8b3;--gold:#ffda8b;font-variant-numeric:tabular-nums;padding-bottom:70px}
 .header{border-bottom:1px solid #ffffff12;background:#0b0c11;color:#fafafa}
 .header>div,.board{max-width:1220px;margin:auto;padding:0 36px}
@@ -135,6 +135,12 @@
   .storeRow th:nth-child(2),.entry th:nth-child(2),.panel thead th:nth-child(2){position:sticky;left:0;z-index:1;background:#101116;box-shadow:1px 0 0 #ffffff0b}
   .storeRow th:nth-child(2){background:#0b0c11}
 }
+@media(max-width:760px){
+  .header>div{gap:20px}
+  .header nav{gap:19px}
+  .wordmark span,.back span{display:none}
+  .back{justify-content:center;min-height:38px;min-width:28px}
+}
 @media(max-width:650px){
   .header>div,.board{padding:0 14px}
   .header>div{height:56px;gap:15px;justify-content:space-between}
@@ -178,4 +184,5 @@
   .footer{padding:14px}
 }
 @media(max-width:375px){.controls{flex-wrap:wrap}.periods{order:3;flex-basis:100%}.tools{position:relative}.icon{position:absolute;top:8px;right:0}.icon:nth-child(2){right:40px}.tools h1{font-size:21px}.header nav{gap:10px}.header>div{gap:8px}}
+@media(max-width:355px){.header>div{padding-inline:7px;gap:4px}.header nav{gap:9px}.header nav a{font-size:11px}}
 @media(prefers-reduced-motion:reduce){.board *,.board *:before,.board *:after{animation:none!important;transition:none!important}}

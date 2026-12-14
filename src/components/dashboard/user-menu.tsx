@@ -46,7 +46,13 @@ export function UserMenu({
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {isAdmin && <DropdownMenuItem asChild><a href="/admin"><ShieldCheck className="h-4 w-4"/> Administração</a></DropdownMenuItem>}
+        {isAdmin && (
+          <DropdownMenuItem asChild>
+            <a href="/admin" title="Classificação, utilizadores e apoio">
+              <ShieldCheck className="h-4 w-4"/> Administração
+            </a>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild><a href="/subscribe"><CreditCard className="h-4 w-4"/> Subscrição</a></DropdownMenuItem>
         <DropdownMenuItem asChild>
           <a href="/settings">

@@ -19,6 +19,6 @@ export async function requireAdmin() {
   const user = await getAuthenticatedUser();
   if (!user) redirect("/login?redirectTo=%2Fadmin");
   const membership = await getMembership(user.id);
-  if (membership.role !== "admin") redirect("/dashboard");
+  if (membership?.role !== "admin" || membership.user_id !== user.id) redirect("/dashboard");
   return user;
 }
