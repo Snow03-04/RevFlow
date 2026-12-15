@@ -11,6 +11,12 @@ type Json = string | number | boolean | null | { [key: string]: Json | undefined
 export interface Database {
   public: {
     Tables: {
+      shopify_subscription_snapshots: {
+        Row: { shopify_connection_id: string; user_id: string; shop_domain: string; plan: Json; apps: Json; synced_at: string };
+        Insert: { shopify_connection_id: string; user_id: string; shop_domain: string; plan: Json; apps: Json; synced_at?: string };
+        Update: Partial<Database["public"]["Tables"]["shopify_subscription_snapshots"]["Insert"]>;
+        Relationships: [];
+      };
       store_subscriptions: {
         Row: { id: string; user_id: string; shopify_connection_id: string; name: string; amount: number; currency: string;
           billing_cycle: "weekly" | "monthly" | "quarterly" | "yearly"; status: "active" | "trial" | "paused" | "cancelled";

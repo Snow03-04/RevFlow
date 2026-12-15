@@ -57,8 +57,8 @@ export function SubscriptionsManager({ rows, stores, initialToday, timezone, sel
 
   return <div className="mx-auto max-w-7xl space-y-7">
     <header className="flex flex-wrap items-start justify-between gap-4">
-      <div><p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-primary">Controlo das lojas</p>
-        <h1 className="text-3xl font-semibold tracking-tight">Subscrições</h1>
+      <div><Link className="mb-2 inline-block text-sm text-primary hover:underline" href={selectedStore ? `/subscriptions?store=${encodeURIComponent(selectedStore)}` : "/subscriptions"}>← Subscrições Shopify</Link>
+        <h1 className="text-3xl font-semibold tracking-tight">Registos manuais</h1>
         <p className="mt-2 text-sm text-muted-foreground">Renovações e períodos gratuitos, loja a loja.</p></div>
       <Button className="h-11 gap-2 rounded-xl" onClick={() => { setNotice(""); setEditing("new"); }} disabled={!stores.length}><Plus className="h-4 w-4" />Nova subscrição</Button>
     </header>
@@ -73,7 +73,7 @@ export function SubscriptionsManager({ rows, stores, initialToday, timezone, sel
     </section>
 
     <div className="flex items-start gap-3 rounded-xl border border-border bg-card/50 px-4 py-3 text-sm text-muted-foreground"><BellRing className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-      <p>Regista o serviço e a próxima data. O sino do RevFlow avisa-te com a antecedência escolhida, mesmo noutra página ou com outra loja selecionada.</p></div>
+      <p>Estes avisos são independentes da sincronização Shopify. Os valores manuais ficam fora dos totais automáticos.</p></div>
     {notice && <p role="status" className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-400">{notice}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-1 rounded-xl border border-border p-1" aria-label="Estado das subscrições">
