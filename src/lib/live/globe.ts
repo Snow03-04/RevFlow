@@ -11,11 +11,13 @@ import { globeSales } from "@/lib/live/sales";
 import { readUpsellHistory, upsellEvents } from "@/lib/live/upsell-history";
 import type { GlobeUpsell } from "@/lib/live/replay-events";
 import type { GlobeOrder, GlobeState, GlobeStore } from "@/types/globe";
-import { readStoreGroups } from "@/lib/reporting-stores";
+import { liveReportingSources, type StoreGroup } from "@/lib/reporting-stores";
 import { groupGlobeState } from "./reporting-stores";
 
 type DB = SupabaseClient<Database>;
-type Settings = Pick<Tables<"settings">, "currency" | "timezone" | "fx_rate_override" | "fx_override_currency">;
+export type GlobeSettings = Pick<Tables<"settings">, "currency" | "timezone" | "fx_rate_override" | "fx_override_currency">;
+type Settings = GlobeSettings;
+type Source = Pick<Tables<"shopify_connections">, "id" | "shop_name" | "shop_domain" | "reporting_base_currency">;
 
 /** One colour per store, in connection order. Chosen to stay apart on a dark globe. */
 const COLORS = ["#6cc4ff", "#ff9a62", "#b497ff", "#ffd45e", "#4fe0c0", "#ff7eb6", "#9be564", "#f4a8ff", "#7aa2ff", "#ffb86b"];
@@ -31,9 +33,9 @@ function secondOfDay(instant: number, timeZone: string): number {
 }
 
 /** How many display-currency units one unit of `currency` is worth, honouring the account's pinned rate. */
-export async function displayRate(settings: Settings, currency: string | null | undefined): Promise<number> {
+export async function displayRate(settings: Settings, currency: string | null | undefined, required = false): Promise<number> {
   return resolveFx(currency, settings.currency, {
-    displayCurrency: settings.currency, override: settings.fx_rate_override, overrideCurrency: settings.fx_override_currency,
+    displayCurrency: settings.currency, override: settings.fx_rate_override, overrideCurrency: settings.fx_override_currency, required,
   });
 }
 
@@ -55,10 +57,36 @@ export function globeOrderFromShopify(storeId: string, order: any, rate: number,
 }
 
 type OrderRow = Pick<Tables<"orders">, "shopify_connection_id" | "shopify_order_id" | "order_number" | "processed_at" | "total_price" | "currency" | "country" | "financial_status"> & {
+  cancelled_at?: string | null;
   revision?: string | null;
   upsellHistory?: unknown;
   live: { city?: string | null; lat?: number | null; lng?: number | null; item?: string | null; lines?: number; units?: number } | null;
 };
+
+// Different owners can receive the same Shopify webhook. Keep the latest
+// revision and retain payment events even if only one copy saw the AfterSell.
+export function uniqueGlobeOrders(rows: OrderRow[], aliases: Map<string, string>) {
+  const found = new Map<string, OrderRow>();
+  const cancelled = new Set<string>();
+  for (const row of rows) {
+    const store = aliases.get(row.shopify_connection_id ?? "");
+    if (!store) continue;
+    const id = store + ":" + row.shopify_order_id;
+    if (row.cancelled_at) { cancelled.add(id); continue; }
+    const last = found.get(id);
+    const latest = last && (Date.parse(last.revision ?? "") || 0) >= (Date.parse(row.revision ?? "") || 0) ? last : row;
+    const chosen = { ...latest, shopify_connection_id: store };
+    if (last && (last.upsellHistory || row.upsellHistory)) {
+      const a = readUpsellHistory(last.upsellHistory), b = readUpsellHistory(row.upsellHistory);
+      const paid = readUpsellHistory(latest.upsellHistory).paid ?? a.paid ?? b.paid;
+      chosen.upsellHistory = { events: [...new Map([...a.events, ...b.events])],
+        paid: paid && { ...paid, ups: { ...a.paid?.ups, ...b.paid?.ups } } };
+    }
+    found.set(id, chosen);
+  }
+  for (const id of cancelled) found.delete(id);
+  return [...found.values()];
+}
 
 /**
  * Everything a live view needs when it opens: today's orders, yesterday's pace,
@@ -70,23 +98,36 @@ type OrderRow = Pick<Tables<"orders">, "shopify_connection_id" | "shopify_order_
  * before it as the pace, the week that led to it and what it spent on ads.
  */
 export async function readGlobeState(db: DB, userId: string, day?: string | null, metadata: Record<string, unknown> = {}): Promise<GlobeState> {
-  const now = Date.now();
   const [settingsResult, storesResult] = await Promise.all([
     db.from("settings").select("currency,timezone,fx_rate_override,fx_override_currency").eq("user_id", userId).maybeSingle(),
-    db.from("shopify_connections").select("id,shop_name,shop_domain,reporting_base_currency")
-      .eq("user_id", userId).in("status", ["active", "error"]).order("created_at"),
+    db.from("shopify_connections").select("id,shop_name,shop_domain,reporting_base_currency,status")
+      .eq("user_id", userId).order("created_at"),
   ]);
   if (settingsResult.error) throw settingsResult.error;
   if (storesResult.error) throw storesResult.error;
   const settings: Settings = settingsResult.data ?? { currency: "EUR", timezone: "UTC", fx_rate_override: null, fx_override_currency: null };
+  const { stores, groups } = liveReportingSources(storesResult.data ?? [], metadata);
+  return readGlobeTimeline(db, { owner: userId, day, stores, groups, settings,
+    sales: async today => globeSales(await readSalesReport(db, userId, { from: addDaysYmd(today, -7), to: today }), today) });
+}
+
+/** Personal and admin views share the same day boundaries, order format and replay.
+ * The server supplies owned source IDs, never the incoming request. */
+export async function readGlobeTimeline(db: DB, options: {
+  owner: string | string[]; day?: string | null; stores: Source[]; groups: StoreGroup[]; settings: Settings;
+  sales?: (day: string) => Promise<NonNullable<GlobeState["sales"]>>;
+  aliases?: Map<string, string>; fxByStore?: Map<string, Settings>; ordersOnly?: boolean;
+}): Promise<GlobeState> {
+  const now = Date.now();
+  const { owner, day, stores: storeRows, groups, settings, aliases, ordersOnly } = options;
   const timeZone = settings.timezone || "UTC";
   // `today` is the day on screen: the real one, or the past day asked for.
   const realToday = todayYmd(timeZone), today = replayableDay(day, realToday) ?? realToday, yesterday = addDaysYmd(today, -1);
-  const since = zonedDayStartUtc(yesterday, timeZone).toISOString();
+  const since = zonedDayStartUtc(ordersOnly ? today : yesterday, timeZone).toISOString();
   const start = zonedDayStartUtc(today, timeZone).getTime(), end = zonedDayStartUtc(addDaysYmd(today, 1), timeZone).getTime();
   const past = today !== realToday;
-  const storeRows = storesResult.data ?? [];
   const storeIds = storeRows.map(store => store.id);
+  const physicalIds = aliases ? [...aliases.keys()] : storeIds;
 
   const orders: OrderRow[] = [];
   if (storeIds.length) {
@@ -95,39 +136,57 @@ export async function readGlobeState(db: DB, userId: string, day?: string | null
       // select parser into unbounded recursion. PostgREST extracts `raw->live`
       // in the database, so the payment proof in `raw` never leaves it.
       let query = (db.from("orders") as any)
-        .select("shopify_connection_id,shopify_order_id,order_number,processed_at,total_price,currency,country,financial_status,revision:raw->>updated_at,live:raw->live,upsellHistory:raw->globe")
-        .eq("user_id", userId).in("shopify_connection_id", storeIds)
+        .select("shopify_connection_id,shopify_order_id,order_number,processed_at,total_price,currency,country,financial_status,cancelled_at,revision:raw->>updated_at,live:raw->live,upsellHistory:raw->globe")
+        .in("shopify_connection_id", physicalIds)
         .or(`processed_at.gte.${since},and(raw->globe->>last.gte.${since},raw->globe->>last.lt.${new Date(end).toISOString()})`)
-        .eq("test", false).is("cancelled_at", null);
+        .eq("test", false);
+      query = Array.isArray(owner) ? query.in("user_id", owner) : query.eq("user_id", owner);
+      if (!aliases) query = query.is("cancelled_at", null);
       if (past) query = query.lt("processed_at", new Date(end).toISOString());
       const { data, error } = await query.order("processed_at").order("id").range(from, from + 999);
       if (error) throw error;
       const page = (data ?? []) as OrderRow[];
       orders.push(...page);
       if (page.length < 1000) break;
+      if (aliases && orders.length >= MAX_ORDERS) throw new Error("Incomplete order window");
     }
   }
-  const metrics = storeIds.length ? await db.from("daily_metrics")
+  const metricsQuery = db.from("daily_metrics")
     .select("date,shopify_connection_id,revenue,orders_count,ad_spend,ad_spend_meta,ad_spend_google,updated_at")
-    .eq("user_id", userId).in("shopify_connection_id", storeIds).gte("date", addDaysYmd(today, -7)).lte("date", today) : { data: [], error: null };
+    .in("shopify_connection_id", physicalIds).gte("date", addDaysYmd(today, -7)).lte("date", today);
+  const metrics = storeIds.length && !ordersOnly ? await (Array.isArray(owner)
+    ? metricsQuery.in("user_id", owner) : metricsQuery.eq("user_id", owner)) : { data: [], error: null };
   if (metrics.error) throw metrics.error;
 
   const baseCurrency = new Map(storeRows.map(store => [store.id, upper(store.reporting_base_currency)]));
-  const currencies = new Set<string>([...baseCurrency.values(), ...orders.map(order => upper(order.currency))].filter((c): c is string => !!c));
-  const rates = new Map<string, number>(await Promise.all([...currencies].map(async currency => [currency, await displayRate(settings, currency)] as const)));
-  const rateOf = (currency: string | null | undefined) => rates.get(upper(currency) ?? "") ?? 1;
+  const orderRows = aliases ? uniqueGlobeOrders(orders, aliases) : orders;
+  const rates = new Map<string, Promise<number>>();
+  function rateOf(store: string, currency: string | null | undefined) {
+    const key = options.fxByStore ? store + ":" + currency : String(currency);
+    if (!rates.has(key)) rates.set(key, displayRate(options.fxByStore?.get(store) ?? settings, currency, !!aliases));
+    return rates.get(key)!;
+  }
+  for (const row of orderRows) {
+    const store = row.shopify_connection_id;
+    if (store && baseCurrency.has(store)) rateOf(store, upper(row.currency) ?? baseCurrency.get(store) ?? settings.currency);
+  }
+  for (const row of metrics.data ?? []) {
+    const store = aliases ? aliases.get(row.shopify_connection_id ?? "") : row.shopify_connection_id;
+    if (store && baseCurrency.has(store) && (row.ad_spend || row.revenue)) rateOf(store, baseCurrency.get(store) ?? settings.currency);
+  }
+  await Promise.all(rates.values());
 
   const index = new Map(storeIds.map((id, i) => [id, i]));
   const homes = new Map<string, Map<string, number>>();
   const todayOrders: GlobeOrder[] = [];
   const upsells: GlobeUpsell[] = [];
   const prev: [number, number, number][] = [];
-  for (const row of orders) {
+  for (const row of orderRows) {
     const store = row.shopify_connection_id;
     if (!store || !index.has(store)) continue;
     const ts = Date.parse(row.processed_at);
     const currency = upper(row.currency) ?? baseCurrency.get(store) ?? null;
-    const total = Number(row.total_price) || 0, amount = round2(total * rateOf(currency));
+    const total = Number(row.total_price) || 0, amount = round2(total * await rateOf(store, currency ?? settings.currency));
     const cc = upper(row.country) ?? "";
     if (cc) { const seen = homes.get(store) ?? new Map<string, number>(); seen.set(cc, (seen.get(cc) ?? 0) + 1); homes.set(store, seen); }
     const order: GlobeOrder = { id: `${store}:${row.shopify_order_id}`, store, num: row.order_number ?? "", ts, total, cur: currency ?? "", amount,
@@ -143,12 +202,29 @@ export async function readGlobeState(db: DB, userId: string, day?: string | null
 
   const week: GlobeState["week"] = {};
   const ads: GlobeState["ads"] = { at: now, updated: 0, today: {} };
+  const unique = new Map<string, NonNullable<typeof metrics.data>[number]>();
   for (const row of metrics.data ?? []) {
-    const store = row.shopify_connection_id;
+    const store = aliases ? aliases.get(row.shopify_connection_id ?? "") : row.shopify_connection_id;
     if (!store || !index.has(store)) continue;
-    const rate = rateOf(baseCurrency.get(store));
+    const key = store + ":" + row.date;
+    const previous = unique.get(key);
+    // Same precedence as the ranking: prefer a copy with recorded spend, then the latest update.
+    const hasSpend = Number(row.ad_spend) > 0, hadSpend = Number(previous?.ad_spend) > 0;
+    if (!previous || (hasSpend !== hadSpend ? hasSpend : row.updated_at > previous.updated_at)) {
+      unique.set(key, { ...row, shopify_connection_id: store });
+    }
+  }
+  for (const row of unique.values()) {
+    const store = row.shopify_connection_id!;
+    const rate = row.ad_spend || row.ad_spend_google || row.ad_spend_meta || row.revenue
+      ? await rateOf(store, baseCurrency.get(store) ?? settings.currency) : 1;
     if (row.date === today) {
-      ads.today[store] = { amount: round2((Number(row.ad_spend) || 0) * rate), google: round2((Number(row.ad_spend_google) || 0) * rate), meta: round2((Number(row.ad_spend_meta) || 0) * rate) };
+      // Match the dashboard: sum the converted amounts before rounding for display.
+      ads.today[store] = {
+        amount: (Number(row.ad_spend) || 0) * rate,
+        google: (Number(row.ad_spend_google) || 0) * rate,
+        meta: (Number(row.ad_spend_meta) || 0) * rate,
+      };
       ads.updated = Math.max(ads.updated, Date.parse(row.updated_at) || 0);
     } else (week[row.date] ??= {})[store] = { n: Number(row.orders_count) || 0, amount: round2((Number(row.revenue) || 0) * rate) };
   }
@@ -157,7 +233,7 @@ export async function readGlobeState(db: DB, userId: string, day?: string | null
     const seen = [...(homes.get(store.id) ?? [])].sort((a, b) => b[1] - a[1])[0];
     return { key: store.id, name: storeLabel(store.shop_name, store.shop_domain), cur: baseCurrency.get(store.id) ?? settings.currency, home: seen?.[0] ?? null, color: COLORS[i % COLORS.length] };
   });
-  const sales = globeSales(await readSalesReport(db, userId, { from: addDaysYmd(today, -7), to: today }), today);
-  for (const [date, values] of Object.entries(sales.daily)) if (date !== today) week[date] = { ...week[date], ...values };
-  return groupGlobeState({ now: Date.now(), day: today, start, end, timeZone, currency: upper(settings.currency) ?? "EUR", stores, orders: todayOrders, upsells, prev, week, ads, sales }, readStoreGroups(metadata, storeIds));
+  const sales = await options.sales?.(today);
+  if (sales) for (const [date, values] of Object.entries(sales.daily)) if (date !== today) week[date] = { ...week[date], ...values };
+  return groupGlobeState({ now: Date.now(), day: today, start, end, timeZone, currency: upper(settings.currency) ?? "EUR", stores, orders: todayOrders, upsells, prev, week, ads, sales }, groups);
 }

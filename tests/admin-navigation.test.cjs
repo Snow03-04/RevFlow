@@ -53,6 +53,14 @@ test('admin defaults to the podium and switching tabs keeps the chosen period',a
   assert.match(header,/href="\/admin\?view=apoio"/);
   assert.match(header,/Classificação/);
   assert.match(header,/Utilizadores/);
+  assert.match(header,/Apoio.*Globo Priv/);
+  assert.match(header,/href="\/admin\?view=globo"/);
+  const globe = await get({view:'globo',period:'month'});
+  const tabs = renderToStaticMarkup(globe.props.children[0]);
+  assert.match(tabs,/\/admin\?view=globo&amp;period=month/);
+  assert.equal((tabs.match(/aria-current="page"/g) ?? []).length,1);
+  assert.equal(globe.props.children[1].type.name,'AdminGlobe');
+  assert.match(renderToStaticMarkup(globe.props.children[1]),/data-admin-globe="true"/);
   assert.equal(home.props.children[1].type,React.Suspense);
   const accounts=await get({view:'gestao',period:'month'});
   assert.equal(accounts.props.children[1].type,Management);
@@ -72,6 +80,7 @@ test('direct management and server action calls require a verified admin, includ
     role='member';
     const redirect=err=>err.digest?.startsWith('NEXT_REDIRECT;');
     await assert.rejects(results.type(results.props),redirect);
+    await assert.rejects(page({searchParams:Promise.resolve({view:'globo'})}),redirect);
     await assert.rejects(Management({support:false}),redirect);
     await assert.rejects(Management({support:true}),redirect);
     for(const action of ['grant_access','revoke_access','resolve_contact']) {

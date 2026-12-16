@@ -1,6 +1,8 @@
 import "server-only";
 import { createHmac } from "node:crypto";
 import { clientEnv, serverEnv } from "@/lib/env";
+import { adminGlobeTopic, globeMemberIndex } from "@/lib/admin/globe-members";
+import { todayYmd } from "@/lib/date";
 
 /**
  * Realtime topic of one account's live view.
@@ -24,10 +26,14 @@ export function liveTopic(userId: string): string {
 export async function broadcastLive(userId: string, event: "order" | "update" | "cancel", payload: unknown): Promise<boolean> {
   try {
     const key = serverEnv.supabaseServiceRoleKey;
+    const messages: { topic: string; event: string; payload: unknown }[] = [{ topic: liveTopic(userId), event, payload }];
+    if (globeMemberIndex(userId) >= 0 && !(payload as { test?: boolean } | null)?.test) {
+      messages.push({ topic: adminGlobeTopic(todayYmd("Europe/Lisbon")), event: "refresh", payload: {} });
+    }
     const response = await fetch(`${clientEnv.supabaseUrl}/realtime/v1/api/broadcast`, {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(2_500),
       headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: [{ topic: liveTopic(userId), event, payload }] }),
+      body: JSON.stringify({ messages }),
     });
     return response.ok;
   } catch {

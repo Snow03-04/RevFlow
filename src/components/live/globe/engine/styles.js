@@ -346,4 +346,21 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-
   #days, #demo, #banner { top: calc(max(14px, env(safe-area-inset-top)) + 44px); }
   #days, #demo { max-height: calc(100dvh - max(14px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)) - 52px); overflow-y: auto; }
 }
+/* The admin host is the viewport below its tab bar, including in fullscreen. */
+:host([data-admin-globe]) #gl { width: 100%; height: 100%; }
+:host([data-admin-globe]) #app { min-height: 100%; }
+@media (min-width: 1021px) {
+  :host([data-admin-globe]) #app { height: 100%; }
+}
+@media (min-width: 1021px) and (max-height: 970px) {
+  :host([data-admin-globe]:not(:fullscreen)) .week { display: none; }
+}
+@media (min-width: 1021px) and (max-height: 740px) {
+  :host([data-admin-globe]:not(:fullscreen)) .pace { display: none; }
+}
+@media (max-width: 1020px) and (max-height: 560px) and (orientation: landscape) {
+  :host([data-admin-globe]:not(:fullscreen)) #app {
+    grid-template-rows: auto minmax(140px, calc(100dvh - 185px)) auto;
+  }
+}
 `;

@@ -51,6 +51,26 @@ test("Google account shared by import history and OAuth is counted once; foreign
   assert.equal(report.full.spent, 80); assert.equal(report.total.forecast, 100); assert.equal(report.total.firstDayExtra, 50);
   assert.ok(!calls.some(c => c[0] === "google"));
 });
+test("a replacement Shopify keeps the original ad account once at full spend and at the owner's share", async () => {
+  reset();
+  connections.shopify = [{ id: "a", status: "revoked" }, { id: "b", status: "error" },
+    { id: "unused", status: "revoked" }, { id: "unused2", status: "revoked" }];
+  const metadata = { reporting_store_groups: [
+    { id: "a", name: "Atelier", sourceIds: ["a", "b", "foreign"] },
+    { id: "unused", name: "Closed", sourceIds: ["unused", "unused2"] },
+  ] };
+  histories.a = histories.b = [{ customerId: "123", lastReport: day }];
+  snapshots.set("123", { storeId: "a", date: day, observedAt: at, spent: 85.52, budget: 100, forecast: 100, currency: "EUR" });
+  snapshots.set("456", { storeId: "unused", date: day, observedAt: at, spent: 800, forecast: 900, currency: "EUR" });
+  const report = await readAdSpendPacing(db, "owner", metadata);
+  assert.deepEqual(Object.keys(report.stores), ["a"]);
+  assert.equal(report.stores.a.status, "ready");
+  assert.equal(report.stores.a.spent, 85.52);
+  assert.equal(report.full.spent, 85.52);
+  assert.equal(report.total.spent, 42.76);
+  assert.equal(report.total.forecast, 50);
+  assert.deepEqual(calls.filter(c => c[0] === "history").map(c => c[2]), ["a", "b"]);
+});
 test("missing forecasts, stale sources, connection errors and unavailable FX cannot produce a plausible partial total", async () => {
   reset(); histories.a = [{ customerId: "123", lastReport: day }];
   snapshots.set("123", { storeId: "a", date: day, observedAt: at, spent: 80, budget: 100, currency: "EUR" });

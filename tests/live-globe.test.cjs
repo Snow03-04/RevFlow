@@ -338,7 +338,7 @@ const dayRow = (id, processed_at, total_price, currency, country, live = null) =
   ({ shopify_connection_id: "store-1", shopify_order_id: id, order_number: `#${id}`, processed_at, total_price, currency, country, live });
 const dayTables = () => ({
   settings,
-  shopify_connections: [{ id: "store-1", shop_name: "Loja", shop_domain: "loja.myshopify.com", reporting_base_currency: "EUR" }],
+  shopify_connections: [{ id: "store-1", shop_name: "Loja", shop_domain: "loja.myshopify.com", reporting_base_currency: "EUR", status: "active" }],
   orders: [
     dayRow(1, "2026-11-11T20:00:00Z", 100, "EUR", "FI"),
     dayRow(2, "2026-11-12T09:30:00Z", 50, "EUR", "fi", { city: "Tampere", lat: 61.5, lng: 23.8, item: "Kori", lines: 2 }),
@@ -350,6 +350,42 @@ const dayTables = () => ({
   ],
 });
 const filter = (db, table, method) => db.calls.find(call => call.table === table).filters.find(f => f[0] === method);
+
+test("globe and replay combine the current Shopify orders with Google spend still booked on a retired source", async () => {
+  const tables = dayTables();
+  const current = tables.shopify_connections[0];
+  current.status = "error"; // supplier import warning, Shopify still reports sales
+  tables.shopify_connections.push({ ...current, id: "old", status: "revoked", reporting_base_currency: "CZK" },
+    { ...current, id: "unrelated", status: "revoked" });
+  const row = tables.daily_metrics[0];
+  row.ad_spend = row.ad_spend_meta = row.ad_spend_google = 0;
+  tables.daily_metrics.push({ ...row, shopify_connection_id: "old", ad_spend: 500, ad_spend_google: 500 },
+    { ...row, shopify_connection_id: "unrelated", ad_spend: 999 });
+  const db = fakeDb(tables);
+  const state = await readGlobeState(db, "user-1", row.date, {
+    reporting_store_groups: [{ id: "old", name: "Atelier Hanneli", sourceIds: ["old", "store-1", "foreign"] }],
+  });
+  assert.deepEqual(state.stores.map(s => [s.key, s.name]), [["old", "Atelier Hanneli"]]);
+  assert.deepEqual(state.ads.today, { old: { amount: 20, google: 20, meta: 0 } });
+  assert.deepEqual(state.orders.map(o => [o.store, o.sourceStore]), [["old", "store-1"], ["old", "store-1"]]);
+  assert.deepEqual(filter(db, "daily_metrics", "in"), ["in", "shopify_connection_id", ["store-1", "old"]]);
+  assert.deepEqual(filter(db, "orders", "in"), ["in", "shopify_connection_id", ["store-1", "old"]]);
+  const shopReads = db.calls.filter(c => c.table === "shopify_connections");
+  assert.ok(shopReads.every(c => c.filters.some(f => f[0] === "eq" && f[1] === "user_id" && f[2] === "user-1")));
+  assert.deepEqual(shopReads.at(-1).filters.find(f => f[0] === "in"), ["in", "status", ["active", "error"]]);
+});
+
+test("the globe preserves fractional cents until the selected stores' spend is summed", async () => {
+  const tables = dayTables();
+  const row = tables.daily_metrics[0];
+  tables.shopify_connections[0].reporting_base_currency = "CZK";
+  tables.shopify_connections.push({ ...tables.shopify_connections[0], id: "store-2" });
+  row.ad_spend = 500.1;
+  tables.daily_metrics.push({ ...row, shopify_connection_id: "store-2" });
+  const state = await readGlobeState(fakeDb(tables), "user-1", row.date);
+  const total = Object.values(state.ads.today).reduce((sum, ad) => sum + ad.amount, 0);
+  assert.equal(total.toFixed(2), "40.01");
+});
 
 test("the payment day includes an older order's upsell without counting that order again", async () => {
   const tables = dayTables();

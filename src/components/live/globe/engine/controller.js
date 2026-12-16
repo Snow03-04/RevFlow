@@ -22,6 +22,7 @@ import { protectGlobeFigures } from "./privacy";
 import { privateGlobe } from "@/lib/appearance";
 import { paintAdSpend } from "./ad-spend";
 import { activeGlobeStores } from "@/lib/live/globe-activity";
+import { dormantSalesGaps } from "@/lib/live/admin-feed";
 import codes from "./world-codes.json";
 
 const GW = 1080, GH = 540, NB = " ";
@@ -79,6 +80,13 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
   const $ = (s) => root.querySelector(s);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const wrap = $(".gw");
+  const embedded = host.dataset?.adminGlobe === "true";
+  const storePreference = embedded ? "revflow.admin.globe.store" : "revflow.globe.store";
+  if (embedded) {
+    $(".brand").href = "/admin";
+    $(".brand").title = "Voltar à classificação";
+    $(".brand em").textContent = "Globo Priv";
+  }
 
   let dead = false;
   const cleanups = [];
@@ -101,7 +109,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
   const S = {
     activity: null, sourceMap: {},
     sales: null, upsells: new Map(), stores: [], byKey: {}, orders: new Map(), shown: new Set(), prev: [], ads: { at: 0, updated: 0, today: {} }, week: {},
-    filter: initialStore || localStorage.getItem("revflow.globe.store") || "all", mode: "live", vnow: null, skew: 0, day: "", ready: false, live: false, passed: "", topic: "", milestoneAccount: "", timeZone: "UTC",
+    filter: initialStore || localStorage.getItem(storePreference) || "all", mode: "live", vnow: null, skew: 0, day: "", ready: false, live: false, passed: "", topic: "", milestoneAccount: "", timeZone: "UTC",
   };
   const paidUpsells = createPaidUpsellTracker();
   let adPacing = null;
@@ -415,7 +423,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
     const nav = $("#chips");
     const visible = visibleStores();
     const reset = S.filter !== "all" && (S.activity !== null || S.mode !== "live" || away) && !visible.some(s => s.key === S.filter);
-    if (reset) { S.filter = "all"; localStorage.setItem("revflow.globe.store", "all"); }
+    if (reset) { S.filter = "all"; localStorage.setItem(storePreference, "all"); }
     const signature = JSON.stringify(visible.map(s => [s.key, s.name]));
     if (signature === chipsSignature) return reset;
     chipsSignature = signature;
@@ -436,7 +444,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
     // Today's replay ends; a past day stays on screen and jumps to how it ended, for this store.
     if (S.mode === "replay") { if (away) replayCtl.skip = true; else stopReplay(); }
     S.filter = k;
-    localStorage.setItem("revflow.globe.store", k);
+    localStorage.setItem(storePreference, k);
     renderList(); syncMarkers(); refresh();
   }
 
@@ -487,7 +495,11 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
     revenueStage.privacy();
     // Live celebrations follow the same verified Shopify total as the counter. Never add an
     // order to an analytics total that already contains it, or celebrate a fallback correction.
-    const verified = S.mode === "replay" || (S.sales?.day === S.day && S.sales.currency === cur && c.keys.every(key => !S.sales.unavailable.includes(key)));
+    const verified = S.mode === "replay" || (S.sales?.day === S.day && S.sales.currency === cur && (
+      c.keys.every(key => !S.sales.unavailable.includes(key)) ||
+      (embedded && S.filter === "all" && dormantSalesGaps(c.keys, S.sales.unavailable,
+        S.activity === null ? null : visibleStores(), c.byStore, S.upsells.values()))
+    ));
     const tracker = S.mode === "live" ? liveMilestones : replayMilestones;
     if (!verified || !S.milestoneAccount) { tracker.reset(); previousRevenue = null; return; }
     const visible = !document.hidden && !replayCtl?.stop && !replayCtl?.skip;
@@ -766,15 +778,19 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
     setTimeout(warmUpsellArrival, 4200);
   }
   let loading = null;
+  let retryTimer, retryDelay = 5000;
+  cleanups.push(() => clearTimeout(retryTimer));
   function load() {
     if (away) return loading ?? Promise.resolve(); // a past day is on screen: the read happens on the way back
     loading ??= (async () => {
       try {
         const d = await loadState();
         if (dead) return;
+        clearTimeout(retryTimer);
+        retryDelay = 5000;
         notice("");
         S.skew = d.now - Date.now();
-        if (!S.ready || d.day !== S.day) initState(d);
+        if (!S.ready || d.day !== S.day || (embedded && (d.stores.length !== S.stores.length || d.stores.some((s, i) => s.key !== S.stores[i].key)))) initState(d);
         else {
           // read again (reconnected, or the periodic check): merge what changed meanwhile
           for (const e of d.upsells || []) S.upsells.set(e.id, e);
@@ -797,6 +813,11 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
         if (d.topic && d.topic !== S.topic) connect(d.topic);
       } catch (error) {
         if (!dead && error?.message !== "unauthorized") notice(S.ready ? "" : "Não foi possível ler as encomendas. A tentar outra vez…");
+        if (embedded && !dead && !S.ready) {
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(() => { if (!dead && !document.hidden) load(); }, retryDelay);
+          retryDelay = Math.min(60_000, retryDelay * 3);
+        }
       } finally {
         loading = null;
       }
@@ -889,7 +910,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
   async function fullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else { await document.documentElement.requestFullscreen(); navigator.wakeLock?.request("screen").catch(() => null); }
+      else { await (embedded ? host : document.documentElement).requestFullscreen(); navigator.wakeLock?.request("screen").catch(() => null); }
     } catch { /* the browser refused */ }
   }
   /** A made-up order on this screen only, to show the animation. It leaves after 15 s and is never counted. */
@@ -1071,7 +1092,7 @@ export function mountGlobe(host, { loadState, loadDay, loadPacing, loadSales, lo
   const wake = () => { wrap.classList.remove("idle"); clearTimeout(idleTimer); idleTimer = setTimeout(() => wrap.classList.add("idle"), 5000); };
   on(window, "pointermove", wake, { passive: true });
   on(window, "resize", () => S.ready && refresh({ instant: true }));
-  on(document, "visibilitychange", () => { if (!document.hidden && S.ready && S.mode === "live") { lastState = Date.now(); load(); } });
+  on(document, "visibilitychange", () => { if (!document.hidden && (S.ready || embedded) && S.mode === "live") { lastState = Date.now(); load(); } });
   wake();
 
   // ---------------------------------------------------------------- start

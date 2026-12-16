@@ -5,7 +5,8 @@ import { createClient } from "@/lib/supabase/client";
 import type { GlobeMessage, GlobeOrder, GlobeState } from "@/types/globe";
 import type { PacingReport } from "@/lib/ads/pacing";
 import { celebrationPreview } from "@/lib/appearance";
-import { groupGlobeOrder } from "@/lib/live/reporting-stores";
+import { groupGlobeOrder, mapGlobeSales } from "@/lib/live/reporting-stores";
+import type { GlobeSales } from "@/lib/live/sales";
 import { clientEnv } from "@/lib/env";
 import type { LiveStore } from "@/types/live";
 
@@ -48,7 +49,7 @@ export function LiveGlobe({ initialStore, canPreviewCelebrations = false }: { in
         // An administrator who switched it on in Settings gets a button that plays the celebrations on demand.
         celebrationPreview: canPreviewCelebrations && celebrationPreview(),
         loadState: async () => { const state = await read<GlobeState>("/api/live/globe"); sourceMap = state.sourceMap ?? {}; return state; },
-        loadSales: (signal: AbortSignal) => read("/api/live/globe/sales", signal),
+        loadSales: async (signal: AbortSignal) => mapGlobeSales(await read<GlobeSales>("/api/live/globe/sales", signal), sourceMap),
         loadPacing: (signal: AbortSignal) => read<PacingReport>("/api/ads/pacing", signal),
         // Same authenticated reader as Lojas em direto; no extra Netlify route or stored snapshots.
         loadActivity: async (signal: AbortSignal): Promise<LiveStore[]> => {

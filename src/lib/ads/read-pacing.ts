@@ -13,7 +13,7 @@ import { readBudgetSnapshots, currentBudget } from "@/lib/google/budget-snapshot
 import { getScriptAccounts } from "@/lib/google/script-accounts";
 import { readGoogleAccountState } from "@/lib/google/account-monitoring";
 import { sumPacing, type PacingAccount, type PacingReport } from "./pacing";
-import { groupReportingStores, readStoreGroups, reportingStoreId } from "@/lib/reporting-stores";
+import { groupReportingStores, liveReportingSources, reportingStoreId } from "@/lib/reporting-stores";
 
 type DB = SupabaseClient<Database>;
 type Amounts = { budget: number | null; forecast?: number | null; firstDayExtra?: number | null; spent: number; currency: string; observedAt?: string };
@@ -29,18 +29,19 @@ async function cached(key: string, read: () => Promise<Amounts>): Promise<Amount
 
 /** Read-only. The caller supplies the verified signed-in user, never a query-string user id.
  * No financial rollups are changed; this bar uses gross spend and a planning estimate. */
-export async function readAdSpendPacing(db: DB, userId: string, metadata: Record<string, unknown>): Promise<PacingReport> {
+export async function readPacingSources(db: DB, userId: string, metadata: Record<string, unknown>,
+  display?: { currency: string; timeZone: string }) {
   const [settings, connections] = await Promise.all([getSettings(db, userId), getConnections(db, userId)]);
-  const currency = settings?.currency ?? "EUR", timeZone = settings?.timezone ?? "UTC", day = todayYmd(timeZone);
-  const stores = connections.shopify.filter(s => s.status === "active" || s.status === "error");
+  const currency = display?.currency ?? settings?.currency ?? "EUR", timeZone = display?.timeZone ?? settings?.timezone ?? "UTC", day = todayYmd(timeZone);
+  const { stores, groups } = liveReportingSources(connections.shopify, metadata);
   const storeIds = new Set(stores.map(s => s.id));
   const connected = (c: { status: string }) => c.status === "active" || c.status === "error";
   const unknown = (storeId: string | null): PacingAccount => ({ storeId, spent: 0, forecast: null, firstDayExtra: 0, observedAt: "" });
-  const fx = { displayCurrency: currency, override: settings?.fx_rate_override, overrideCurrency: settings?.fx_override_currency, required: true };
+  const fx = { displayCurrency: currency, override: display && settings?.currency !== currency ? null : settings?.fx_rate_override, overrideCurrency: settings?.fx_override_currency, required: true };
   // The existing hosted importer exposes only the current owner's observations.
   // On installations without that optional RPC, read the providers as before.
   const [observed, snapshotResult, histories] = await Promise.all([
-    (db as SupabaseClient).rpc("revflow_connection_budgets").then(({ data }) => data as null | { connection_id: string; observed_at: string; budget: number | null; spent: number; currency: string }[]),
+    display ? null : (db as SupabaseClient).rpc("revflow_connection_budgets").then(({ data }) => data as null | { connection_id: string; observed_at: string; budget: number | null; spent: number; currency: string }[]),
     readBudgetSnapshots(createAdminClient(), userId).catch(() => null),
     Promise.allSettled(stores.map(s => getScriptAccounts(db, userId, s))),
   ]);
@@ -57,13 +58,13 @@ export async function readAdSpendPacing(db: DB, userId: string, metadata: Record
         firstDayExtra: (value.firstDayExtra ?? 0) * rate, observedAt: value.observedAt ?? new Date().toISOString() };
     } catch { return unknown(storeId); }
   }
-  const jobs: Promise<PacingAccount>[] = connections.meta.filter(connected).filter(c => !c.shopify_connection_id || storeIds.has(c.shopify_connection_id)).map(c =>
+  const jobs: Promise<PacingAccount & { providerKey?: string }>[] = connections.meta.filter(connected).filter(c => !c.shopify_connection_id || storeIds.has(c.shopify_connection_id)).map(c =>
     converted(c.shopify_connection_id, async () => {
       const row = observations.get(c.id);
       if (row) return { ...row, observedAt: row.observed_at };
       if (!c.account_currency) throw new Error("Missing currency");
       return cached(`${userId}:meta:${c.id}:${c.updated_at}:${day}`, () => readMetaBudget(c.ad_account_id, decryptToken(c.access_token), c.account_currency!));
-    }, false));
+    }, false).then(row => ({ ...row, providerKey: "meta:" + String(c.ad_account_id || c.id).replace(/^act_/, "") })));
   const owners = new Map<string, { storeId: string; date: string }>();
   histories.forEach((result, i) => {
     if (result.status === "rejected") { jobs.push(Promise.resolve(unknown(stores[i].id))); return; }
@@ -84,12 +85,16 @@ export async function readAdSpendPacing(db: DB, userId: string, metadata: Record
       if (connection) return cached(`${userId}:google:${connection.id}:${connection.updated_at}:${day}`, () => readGoogleBudget(connection));
       if (fresh) return fresh;
       throw new Error("Missing current Google budget");
-    }, true));
+    }, true).then(row => ({ ...row, providerKey: "google:" + id })));
   }
   // A failed connection query must not masquerade as an account with no ads.
   if (connections.unavailableAdPlatforms.length) for (const id of stores.length ? stores.map(s => s.id) : [null]) jobs.push(Promise.resolve(unknown(id)));
   const accounts = await Promise.all(jobs);
-  const groups = readStoreGroups(metadata, stores.map(s => s.id));
+  return { accounts, stores, groups, currency, timeZone, day };
+}
+
+export async function readAdSpendPacing(db: DB, userId: string, metadata: Record<string, unknown>): Promise<PacingReport> {
+  const { accounts, stores, groups, currency, timeZone, day } = await readPacingSources(db, userId, metadata);
   const shares = new Map(stores.map(store => {
     const p = readStoreParticipation(metadata, reportingStoreId(store.id, groups));
     return [store.id, p.adSpendOverride ?? p.expenseOverride ?? p.percentage] as const;

@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowUpRight, MessagesSquare, Trophy, Users } from "lucide-react";
+import { ArrowUpRight, Globe2, MessagesSquare, Trophy, Users } from "lucide-react";
+import { AdminGlobe } from "@/components/admin/admin-globe";
+import globeStyles from "@/components/admin/admin-globe.module.css";
 import { Logo } from "@/components/brand";
 import { requireAdmin } from "@/lib/billing/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -25,15 +27,16 @@ export default async function AdminPage({ searchParams }: {
   await requireAdmin();
   const params = await searchParams;
   const management = params.view === "gestao" || params.view === "apoio";
+  const globe = params.view === "globo";
   const period = rankingPeriod(params.period);
   const periodQuery = period === "today" ? "" : "period=" + period;
   const withPeriod = periodQuery ? "&" + periodQuery : "";
-  return <div className={styles.shell}>
-    <header className={styles.header}>
+  return <div className={globe ? globeStyles.shell : styles.shell}>
+    <header className={styles.header + " " + globeStyles.tabs}>
       <div>
         <Link href="/dashboard" aria-label="RevFlow" className={styles.wordmark} prefetch={false}><Logo /></Link>
         <nav aria-label="Administração">
-          <Link href={periodQuery ? "/admin?"+periodQuery : "/admin"} prefetch={false} aria-current={!management ? "page" : undefined}>
+          <Link href={periodQuery ? "/admin?"+periodQuery : "/admin"} prefetch={false} aria-current={!management && !globe ? "page" : undefined}>
             <Trophy size={15}/>Classificação
           </Link>
           <Link href={"/admin?view=gestao"+withPeriod} prefetch={false} aria-current={params.view === "gestao" ? "page" : undefined}>
@@ -42,11 +45,14 @@ export default async function AdminPage({ searchParams }: {
           <Link href={"/admin?view=apoio"+withPeriod} prefetch={false} aria-current={params.view === "apoio" ? "page" : undefined}>
             <MessagesSquare size={16}/>Apoio
           </Link>
+          <Link href={"/admin?view=globo"+withPeriod} prefetch={false} aria-current={globe ? "page" : undefined}>
+            <Globe2 size={16}/>Globo Priv
+          </Link>
         </nav>
         <Link href="/dashboard" prefetch={false} aria-label="Dashboard" className={styles.back}><span>Dashboard</span><ArrowUpRight size={15}/></Link>
       </div>
     </header>
-    {management ? <Management support={params.view === "apoio"} /> :
+    {globe ? <AdminGlobe /> : management ? <Management support={params.view === "apoio"} /> :
       <Suspense key={period} fallback={<RankingLoading />}><Results period={period} /></Suspense>}
   </div>;
 }

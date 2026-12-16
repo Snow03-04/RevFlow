@@ -24,6 +24,18 @@ export function reportingStoreId(id: string, groups: StoreGroup[]): string {
   return groups.find(group => group.sourceIds.includes(id))?.id ?? id;
 }
 
+/** A retired Shopify source can still own the ad feed for its replacement.
+ * Keep its recorded data only inside a brand that has a live source. This
+ * scope is for reporting, never for calling Shopify with revoked credentials. */
+export function liveReportingSources<T extends { id: string; status: string }>(owned: T[], metadata: Record<string, unknown>) {
+  const eligible = owned.filter(s => s.status === "active" || s.status === "error" || s.status === "revoked");
+  const live = new Set(eligible.filter(s => s.status !== "revoked").map(s => s.id));
+  const groups = readStoreGroups(metadata, eligible.map(s => s.id))
+    .filter(group => group.sourceIds.some(id => live.has(id)));
+  const included = new Set(groups.flatMap(group => group.sourceIds));
+  return { stores: eligible.filter(s => live.has(s.id) || included.has(s.id)), groups };
+}
+
 export function reportingSourceIds(id: string, groups: StoreGroup[]): string[] {
   return groups.find(group => group.sourceIds.includes(id))?.sourceIds ?? [id];
 }

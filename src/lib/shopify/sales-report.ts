@@ -60,7 +60,8 @@ async function readRange(conn: any, range: DateRange, currency: string, timeZone
   return value;
 }
 
-export async function readSalesReport(db: SupabaseClient<Database>, userId: string, range: DateRange, storeId?: string | string[]): Promise<SalesReport> {
+export async function readSalesReport(db: SupabaseClient<Database>, userId: string, range: DateRange, storeId?: string | string[],
+  display?: { currency: string; timeZone: string }): Promise<SalesReport> {
   let query = db.from("shopify_connections").select("id,user_id,shop_domain,access_token,auth_type,client_id,updated_at,reporting_base_currency")
     .eq("user_id", userId).in("status", ["active", "error"]);
   if (Array.isArray(storeId)) query = query.in("id", storeId);
@@ -68,7 +69,7 @@ export async function readSalesReport(db: SupabaseClient<Database>, userId: stri
   const [connections, settings] = await Promise.all([query, db.from("settings")
     .select("currency,timezone,fx_rate_override,fx_override_currency").eq("user_id", userId).maybeSingle()]);
   if (connections.error || settings.error) throw new Error("Could not read sales settings");
-  const currency = settings.data?.currency || "EUR", timeZone = settings.data?.timezone || "UTC";
+  const currency = display?.currency || settings.data?.currency || "EUR", timeZone = display?.timeZone || settings.data?.timezone || "UTC";
   const today = todayYmd(timeZone);
   const to = range.to < today ? range.to : today;
   const canonical = { from: range.from.slice(0, 7) + "-01", to };
@@ -78,7 +79,7 @@ export async function readSalesReport(db: SupabaseClient<Database>, userId: stri
   await Promise.all((connections.data ?? []).map(async conn => {
     try {
       // Keep a deliberate fixed exchange rate for the currency it actually applies to.
-      const pinned = settings.data?.fx_rate_override && conn.reporting_base_currency === settings.data.fx_override_currency
+      const pinned = (!display || settings.data?.currency === currency) && settings.data?.fx_rate_override && conn.reporting_base_currency === settings.data.fx_override_currency
         && conn.reporting_base_currency !== currency;
       const reportCurrency = pinned ? conn.reporting_base_currency! : currency;
       const rate = pinned ? 1 / Number(settings.data!.fx_rate_override) : 1;

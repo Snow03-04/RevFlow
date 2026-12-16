@@ -5,13 +5,21 @@ import type { GlobeSales } from "./sales";
 export function groupGlobeSales(sales: GlobeSales, groups: StoreGroup[]): GlobeSales {
   if (!groups.length) return sales;
   const sourceMap = Object.fromEntries(groups.flatMap(g => g.sourceIds.map(id => [id, g.id])));
+  return mapGlobeSales(sales, sourceMap);
+}
+
+/** Minute refreshes only see Shopify sources with access. Use the same
+ * reporting keys as the globe, even when the primary source has retired. */
+export function mapGlobeSales(sales: GlobeSales, sourceMap: Record<string, string>): GlobeSales {
+  if (!Object.keys(sourceMap).length) return sales;
+  const sourceDaily = sales.sourceDaily ?? sales.daily;
   const daily: GlobeSales["daily"] = {};
-  for (const [day, values] of Object.entries(sales.daily)) for (const [source, value] of Object.entries(values)) {
+  for (const [day, values] of Object.entries(sourceDaily)) for (const [source, value] of Object.entries(values)) {
     const id = sourceMap[source] ?? source;
     const sum = (daily[day] ??= {})[id] ??= { amount: 0, n: 0 };
     sum.amount += value.amount; sum.n += value.n;
   }
-  return { ...sales, daily, sourceDaily: sales.daily, sourceMap,
+  return { ...sales, daily, sourceDaily, sourceMap,
     unavailable: [...new Set(sales.unavailable.map(id => sourceMap[id] ?? id))] };
 }
 

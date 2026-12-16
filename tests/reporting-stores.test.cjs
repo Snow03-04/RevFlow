@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readStoreGroups, groupReportingStores, reportingSourceIds } = require('../src/lib/reporting-stores.ts');
 const { buildParticipationReport, buildStoreOverview } = require('../src/lib/dashboard/report.ts');
-const { groupGlobeState, groupGlobeSales, groupGlobeOrder } = require('../src/lib/live/reporting-stores.ts');
+const { groupGlobeState, groupGlobeSales, groupGlobeOrder, mapGlobeSales } = require('../src/lib/live/reporting-stores.ts');
 const { liveSalesTotals } = require('../src/lib/live/sales.ts');
 const { getPnlSheetReport } = require('../src/lib/trackers/pnl-projection.ts');
 const { memoryDb } = require('./helpers/memory-db.cjs');
@@ -117,6 +117,17 @@ test('a late order in the new source is not swallowed by the old source analytic
   sales.sourceDaily[day].new={amount:30,n:1};
   totals=liveSalesTotals({old:{rev:130,n:2}},sales,day,['old'],landed);
   assert.equal(totals.revenue,130);assert.equal(totals.orders,2);
+});
+
+test('minute refresh keeps the same revenue and order count when the retired primary has no Shopify analytics',()=>{
+  const day='2026-12-15', sourceMap={new:'old',old:'old'};
+  const refresh={day,at:Date.now(),currency:'EUR',timeZone:'Europe/Lisbon',unavailable:[],daily:{[day]:{new:{amount:466.56,n:6}}}};
+  const sales=mapGlobeSales(refresh,sourceMap);
+  assert.deepEqual(sales.daily[day],{old:{amount:466.56,n:6}});
+  assert.deepEqual(mapGlobeSales(sales,sourceMap),sales);
+  const totals=liveSalesTotals({},sales,day,['old'],{new:[[refresh.at,80]]});
+  assert.equal(totals.revenue,466.56);
+  assert.equal(totals.orders,6);
 });
 
 test('failure of either analytics source flags the whole brand, while preserving available evidence',()=>{

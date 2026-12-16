@@ -1,0 +1,44 @@
+.shell {
+  display: grid;
+  height: 100vh;
+  height: 100dvh;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: #05070c;
+  color: #fafafa;
+}
+.tabs nav a { white-space: nowrap; flex-shrink: 0; }
+.tabs nav { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.viewport {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  contain: layout paint;
+  background: #05070c;
+}
+.viewport:fullscreen { width: 100%; height: 100%; }
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: #a1a5b2;
+}
+@media (max-width: 880px) {
+  .tabs.tabs > div { gap: 18px; }
+  .tabs.tabs nav { gap: 18px; }
+  .tabs.tabs > div > a:last-child span { display: none; }
+}
+@media (max-width: 720px) {
+  .tabs.tabs nav svg { display: none; }
+  .tabs.tabs > div > a:first-child span { display: none; }
+}
+@media (max-width: 500px) {
+  .tabs.tabs > div { gap: 10px; padding-inline: 10px; }
+  .tabs.tabs nav { gap: 13px; }
+}
+@media (max-width: 410px) {
+  .tabs.tabs > div > a:first-child { display: none; }
+  .tabs.tabs nav { flex: 1; justify-content: space-between; gap: 8px; }
+  .tabs.tabs nav a { font-size: 11px; }
+}
