@@ -1,9 +1,9 @@
 import "server-only";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
-import { dashboardRanges } from "@/lib/date";
+import { dashboardRanges, zonedRangeUtc } from "@/lib/date";
 import { getParticipationReport } from "@/lib/dashboard/report";
-import { getDashboardStoreActivity } from "@/lib/dashboard/store-activity";
+import { getDashboardStoreActivity, getStoresWithOrders } from "@/lib/dashboard/store-activity";
 import { readStoreParticipation } from "@/lib/dashboard/store-participation";
 import { getStoreCurrency } from "@/lib/queries";
 import { groupReportingStores, readStoreGroups, reportingStoreId } from "@/lib/reporting-stores";
@@ -20,6 +20,8 @@ type Source = { domain: string; values: Figures; synced: number; sourceId: strin
 type AccountRead = AccountLine & { sources: Source[] };
 type Identity = Pick<User, "id" | "email" | "user_metadata">;
 const zone = "Europe/Lisbon";
+// Longer views also keep stores that sold inside the period, not only in the last 72 hours.
+const periodSales: ReadonlySet<Period> = new Set<Period>(["month", "last30"]);
 const clean = (value: unknown) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").replace(/\s-$/, "").slice(0, 60) : "";
 
 async function readAccount(db: DB, user: Identity, range: ReturnType<typeof dashboardRanges>["current"], period: Period, now: Date): Promise<AccountRead> {
@@ -37,10 +39,15 @@ async function readAccount(db: DB, user: Identity, range: ReturnType<typeof dash
     const ownedIds = owned.map(s => s.id);
     const allGroups = readStoreGroups(metadata, ownedIds);
     // Same 72-hour, non-test, non-cancelled order window as the dashboard.
+    // "Este mês" and "30 dias" also keep stores with valid orders inside that period.
     // A brand is active if any connected source sells. Keep its history together.
-    const activity = await getDashboardStoreActivity(db, user.id, ownedIds, now);
+    const span = zonedRangeUtc(range, zone);
+    const [activity, sold] = await Promise.all([
+      getDashboardStoreActivity(db, user.id, ownedIds, now),
+      periodSales.has(period) ? getStoresWithOrders(db, user.id, ownedIds, span.startUtc, span.endUtc, now) : new Set<string>(),
+    ]);
     const active = new Set(owned.filter(s => (s.status === "active" || s.status === "error") &&
-      activity.get(s.id) === "active").map(s => reportingStoreId(s.id, allGroups)));
+      (activity.get(s.id) === "active" || sold.has(s.id))).map(s => reportingStoreId(s.id, allGroups)));
     if (!active.size) return { ...empty, status: "inactive" };
     const stores = owned.filter(s => active.has(reportingStoreId(s.id, allGroups)));
     const groups = allGroups.filter(g => active.has(g.id));

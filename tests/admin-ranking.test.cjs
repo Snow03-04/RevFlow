@@ -133,13 +133,38 @@ test('inactive shops do not enter rankings or payloads and recent cancelled or t
   db.tables.orders.push({...row,test:true},{...row,cancelled_at:new Date().toISOString()},{...row,user_id:'outsider'});
   row.processed_at=old;
   db.tables.shopify_connections[2].shop_name='Never display';
-  const result=await readRanking(db,'month');
+  const result=await readRanking(db,'last7');
   assert.doesNotMatch(JSON.stringify(result),/Never display/);
   const inactive=result.accounts.find(r=>r.name==='second');
   assert.equal(inactive.status,'inactive');
   assert.equal(inactive.place,null);
   assert.equal(inactive.figures,null);
   assert.equal(result.totals.revenue,100);
+});
+
+test('month and 30-day views keep stores that sold in the period; shorter views keep the 72-hour rule',async()=>{
+  const hours=h=>new Date(Date.now()-h*3600000).toISOString();
+  const quiet=async(processed_at,period,extra={})=>{
+    const db=fixture();
+    Object.assign(db.tables.orders[1],{processed_at},extra);
+    return (await readRanking(db,period)).accounts.find(r=>r.name==='second');
+  };
+  // 20 days ago: always inside "30 dias", never inside the 72-hour window.
+  const twenty=hours(20*24);
+  assert.equal((await quiet(twenty,'last30')).status,'ok');
+  assert.equal((await quiet(twenty,'last30')).stores[0].name,'c');
+  for (const period of ['today','yesterday','last7']) assert.equal((await quiet(twenty,period)).status,'inactive');
+  // 40 days ago is outside both periods; test or cancelled orders never count.
+  for (const period of ['month','last30']) {
+    assert.equal((await quiet(hours(40*24),period)).status,'inactive');
+    assert.equal((await quiet(twenty,period,{test:true})).status,'inactive');
+    assert.equal((await quiet(twenty,period,{cancelled_at:hours(1)})).status,'inactive');
+  }
+  // First minute of this month (Lisbon): inside "Este mês" even after the 72 hours.
+  const start=require('../src/lib/date.ts').zonedDayStartUtc(dashboardRanges('month','Europe/Lisbon').current.from,'Europe/Lisbon');
+  const firstMinute=new Date(start.getTime()+60000).toISOString();
+  assert.equal((await quiet(firstMinute,'month')).status,'ok');
+  if (Date.now()-start.getTime()>73*3600000) assert.equal((await quiet(firstMinute,'today')).status,'inactive');
 });
 
 test('failed reads remain unavailable, pagination covers the entire directory, and ties use profit',async()=>{

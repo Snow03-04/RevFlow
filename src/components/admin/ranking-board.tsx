@@ -161,7 +161,7 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
           </tbody>
         </table>
       </div>
-      <div className={s.footer}><Info size={15}/><p>Entram as lojas com encomendas válidas nas últimas 72 horas. Cada loja conta a 100% na classificação das contas e uma única vez nos totais gerais. Abre a seta para ver a parte pessoal. O lucro pode incluir custos estimados.</p></div>
+      <div className={s.footer}><Info size={15}/><p>Entram as lojas com encomendas válidas nas últimas 72 horas e, em «Este mês» e «30 dias», também as que venderam nesse período. Cada loja conta a 100% na classificação das contas e uma única vez nos totais gerais. Abre a seta para ver a parte pessoal. O lucro pode incluir custos estimados.</p></div>
     </section>
   </main>;
 }
