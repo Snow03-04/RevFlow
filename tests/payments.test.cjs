@@ -254,6 +254,42 @@ test("Campaigns retain imported fees and estimate only orders lacking fees", () 
   const share=collectionOrderShare({grossRevenue:100,refunds:0,paymentFees:5,paymentAdjustment:-2,items:[{productId:"a",units:1,revenue:40,weight:40,cost:10},{productId:"b",units:1,revenue:60,weight:60,cost:15}]},new Set(["a"]));
   close(share.paymentFees,2); close(share.paymentAdjustment,-.8);
 });
+test("Chargeback.io alert fees follow the exact shop, with ownership applied once and no second refund", async () => {
+  const { projectParticipationDays } = require("../src/lib/trackers/pnl-projection.ts");
+  const { sheetShares, participationKey } = require("../src/lib/dashboard/store-participation.ts");
+  const date = "2026-09-01";
+  const fee = { user_id:"u", date, kind:"expense", amount:29, currency:"EUR",
+    label:"Chargeback.io [foo.myshopify.com] #123" };
+  const db = memoryDb({
+    settings:[{ user_id:"u", currency:"EUR", timezone:"UTC", payment_fee_pct:2.5,
+      payment_fee_fixed:.3, default_product_cost_pct:30, default_shipping_cost:0 }],
+    shopify_connections:["main","foo"].map(id => ({
+      user_id:"u", id, shop_domain:id+".myshopify.com", reporting_base_currency:"EUR" })),
+    manual_entries:[fee, {...fee,label:fee.label+" part 2"}, {...fee,kind:"profit",amount:2},
+      {...fee,user_id:"other"}, {...fee,label:"Chargeback.io [old.myshopify.com]"},
+      {...fee,label:"Personal expense", amount:7}],
+    pnl_settings:[{ user_id:"u",currency:"€" }]
+  });
+  const range = { from:date, to:date };
+  await recomputeDailyMetrics(db, "u", range);
+  await recomputeDailyMetrics(db, "u", range, { storeId:"foo" });
+  const rows = db.tables.daily_metrics;
+  assert.equal(rows.length, 2);
+  const main = rows.find(r => r.shopify_connection_id === "main");
+  const shop = rows.find(r => r.shopify_connection_id === "foo");
+  assert.equal(main.profit, -7);
+  assert.equal(main.payment_adjustment, 0);
+  assert.equal(shop.payment_adjustment, -56);
+  assert.equal(shop.profit, -56);
+  for (const key of ["manual_adjustment","gross_revenue","refunds","ad_spend","roas"]) assert.equal(shop[key], 0);
+  await projectPnlMonth(db, "u", 2026, 9);
+  assert.equal(db.tables.pnl_days[0].payment_adjustment, -56);
+  const share = sheetShares({[participationKey("foo")]:50}, "foo");
+  const { days:[day] } = projectParticipationDays([shop], [], new Map([["foo",1]]),
+    new Map([["foo",share]]), Array(12).fill({feeFb:0,feeGoogle:0,txFee:0,paymentPct:0}));
+  assert.equal(day.participation.profit, -28);
+});
+
 test("Actual Shopify fees and verified adjustments flow into metrics, P&L and campaign sales, isolated by store", async () => {
   const snapshot=normalizePayments([raw(),raw({id:2,type:"dispute",processed_at:"2026-09-02T10:00:00Z",amount:"-10",fee:"15",net:"-25"})],[],[]);
   snapshot.orders={"10":check({currency:"EUR",captured:100})};

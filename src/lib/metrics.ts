@@ -163,6 +163,9 @@ export async function recomputeDailyMetrics(
     googleStoreOf.set(g.id, g.shopify_connection_id);
   const storeIds = (storesRes.data ?? []).map((s) => s.id);
   const primaryStoreId = storeIds[0];
+  // Only an explicit Chargeback.io ledger label identifies a store expense.
+  // Resolve it against this owner's connections, never a partial brand name.
+  const feeStores = new Map((storesRes.data ?? []).map(s => [s.shop_domain?.toLowerCase(), s.id]));
 
   const manualEntries = await selectAllByUser<Tables<"manual_entries">>(
     supabase,
@@ -236,9 +239,20 @@ export async function recomputeDailyMetrics(
     // so it shows in the P&L sheet too (which reads ad spend, not adjustments).
     const manualByDay = new Map<string, number>();
     const googleAdByDay = new Map<string, number>();
+    const alertFeesByDay = new Map<string, number>();
     for (const e of manualEntriesRaw) {
       const base = toBase(Number(e.amount) * (e.currency ? entryRates.get(e.currency)! : 1), e.currency);
       const label = (e.label ?? "").trim().toLowerCase();
+      const chargeback = /^chargeback\.io \[([a-z0-9-]+\.myshopify\.com)\](?:\s|$)/.exec(label);
+      if (chargeback) {
+        // Full store expense (or reversal). The P&L applies participation once.
+        // A disconnected shop must never move its fees onto another store.
+        if (feeStores.get(chargeback[1]) === storeId) {
+          const signed = e.kind === "expense" ? -base : base;
+          alertFeesByDay.set(e.date, (alertFeesByDay.get(e.date) ?? 0) + signed);
+        }
+        continue;
+      }
       if (label.startsWith("google")) {
         // Attribute to the store named in the label (or the primary store when no
         // store name is present). Only accumulate it for the store being built, so
@@ -269,7 +283,7 @@ export async function recomputeDailyMetrics(
       ),
     };
 
-    return { manualByDay, googleAdByDay, profitSettingsBase };
+    return { manualByDay, googleAdByDay, alertFeesByDay, profitSettingsBase };
   }
 
   // Per-store recompute: one row per (store, day). Orders / line items / COGS are
@@ -317,7 +331,7 @@ export async function recomputeDailyMetrics(
     const paymentRate = await paymentRates(paymentSnapshot, displayCurrency, storeToDisplay);
     const fixedFeeRate = await resolveFx(storePaymentPolicy.currency, storeCurrency, { required: true,
       displayCurrency, override: settings?.fx_rate_override, overrideCurrency: settings?.fx_override_currency });
-    const { manualByDay, googleAdByDay, profitSettingsBase } = buildCostConfig(
+    const { manualByDay, googleAdByDay, alertFeesByDay, profitSettingsBase } = buildCostConfig(
       storeToDisplay,
       storeId,
     );
@@ -454,6 +468,8 @@ export async function recomputeDailyMetrics(
 
     // Compute this store's row for each day.
     for (const [date, acc] of days) {
+      // Alert fees affect profit only. Shopify owns customer refunds and disputes.
+      acc.paymentAdjustment += alertFeesByDay.get(date) ?? 0;
       // Manual "Google …" despesas count as Google ad spend on their day (and
       // "Google …" lucros — credits — take it down, possibly below zero).
       // `googleAdByDay` was already filtered to THIS store (by the store name in
