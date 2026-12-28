@@ -3,7 +3,6 @@ import { redirect } from "next/navigation";
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
 import {
   getSettings,
-  getConnections,
   getProductsForCogs,
   getCogsCollections,
   getStoreFxRates,
@@ -13,7 +12,7 @@ import { CogsTable } from "@/components/cogs/cogs-table";
 import { CollectionsManager } from "@/components/cogs/collections-manager";
 import { SyncProductsButton } from "@/components/cogs/sync-products-button";
 import { CogsStoreBanner } from "@/components/cogs/cogs-store-banner";
-import { storeLabel } from "@/lib/utils";
+import { getStoreSwitcherOptions } from "@/lib/dashboard/store-switcher";
 import Link from "next/link";
 
 export const metadata: Metadata = { title: "Custos (COGS)" };
@@ -31,12 +30,12 @@ export default async function CostsPage({
 
   const settings = await getSettings(supabase, user.id);
   const currency = settings?.currency ?? "USD";
-  const [storeRates, { shopify }] = await Promise.all([
+  const [storeRates, { storeOptions: stores }] = await Promise.all([
     getStoreFxRates(supabase, user.id, currency, settings?.fx_rate_override),
-    getConnections(supabase, user.id),
+    getStoreSwitcherOptions(supabase, user.id, user.user_metadata),
   ]);
   // Respect the header store switcher: a selected store shows only its products.
-  const storeId = shopify.some((s) => s.id === sp.store) ? sp.store : undefined;
+  const storeId = stores.some((s) => s.id === sp.store) ? sp.store : undefined;
   // Collections aren't store-scoped; their costs are stored in the display
   // currency, so the rate only matters for legacy base-currency entries.
   const collectionsRate = storeId ? (storeRates.get(storeId) ?? 1) : 1;
@@ -68,10 +67,6 @@ export default async function CostsPage({
       )
     : collectionsRaw;
 
-  const stores = shopify.map((s) => ({
-    id: s.id,
-    label: storeLabel(s.shop_name, s.shop_domain),
-  }));
   const currentStoreLabel = storeId
     ? (stores.find((s) => s.id === storeId)?.label ?? null)
     : null;

@@ -7,11 +7,9 @@ import { DataRefreshProvider } from "@/components/dashboard/data-refresh-provide
 import { StoreSwitcher } from "@/components/dashboard/store-switcher";
 import { AssistantLazy } from "@/components/assistant/assistant-lazy";
 import { Logo } from "@/components/brand";
-import { storeLabel } from "@/lib/utils";
-import { getShopifyConnections } from "@/lib/queries";
+import { getStoreSwitcherOptions } from "@/lib/dashboard/store-switcher";
 import { getMembership, hasAccess } from "@/lib/billing/server";
 import { SubscriptionNotifications } from "@/components/subscriptions/subscription-notifications";
-import { groupReportingStores, readStoreGroups } from "@/lib/reporting-stores";
 
 export default async function DashboardLayout({
   children,
@@ -24,20 +22,14 @@ export default async function DashboardLayout({
   if (!hasAccess(membership)) redirect("/subscribe");
 
   const supabase = await createClient();
-  const [{ data: profile }, stores] = await Promise.all([
+  const [{ data: profile }, { storeOptions, reportingOptions }] = await Promise.all([
     supabase
       .from("profiles")
       .select("full_name, avatar_url, email")
       .eq("id", user.id)
       .single(),
-    getShopifyConnections(supabase, user.id),
+    getStoreSwitcherOptions(supabase, user.id, user.user_metadata),
   ]);
-  const storeOptions = (stores ?? []).map((s) => ({
-    id: s.id,
-    label: storeLabel(s.shop_name, s.shop_domain),
-  }));
-  const groups = readStoreGroups(user.user_metadata ?? {}, stores.map(s => s.id));
-  const reportingOptions = groupReportingStores(stores, groups).map(s => ({ id: s.id, label: storeLabel(s.shop_name, s.shop_domain), sourceIds: s.sourceIds }));
 
   return (
     <DataRefreshProvider key={user.id}>
