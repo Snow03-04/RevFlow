@@ -1,9 +1,9 @@
 import "server-only";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
-import { dashboardRanges, zonedRangeUtc } from "@/lib/date";
+import { dashboardRanges } from "@/lib/date";
 import { getParticipationReport } from "@/lib/dashboard/report";
-import { getDashboardStoreActivity, getStoresWithOrders } from "@/lib/dashboard/store-activity";
+import { getDashboardStoreActivity } from "@/lib/dashboard/store-activity";
 import { readStoreParticipation } from "@/lib/dashboard/store-participation";
 import { getStoreCurrency } from "@/lib/queries";
 import { groupReportingStores, readStoreGroups, reportingStoreId } from "@/lib/reporting-stores";
@@ -20,8 +20,8 @@ type Source = { domain: string; values: Figures; synced: number; sourceId: strin
 type AccountRead = AccountLine & { sources: Source[] };
 type Identity = Pick<User, "id" | "email" | "user_metadata">;
 const zone = "Europe/Lisbon";
-// Longer views also keep stores that sold inside the period, not only in the last 72 hours.
-const periodSales: ReadonlySet<Period> = new Set<Period>(["month", "last30"]);
+// Won or lost disputes, refunds and ad spend move the profit of a store with no recent sales.
+const moved = (row: Figures) => row.orders > 0 || [row.revenue, row.profit, row.spend].some(value => value !== 0);
 const clean = (value: unknown) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").replace(/\s-$/, "").slice(0, 60) : "";
 
 async function readAccount(db: DB, user: Identity, range: ReturnType<typeof dashboardRanges>["current"], period: Period, now: Date): Promise<AccountRead> {
@@ -37,20 +37,13 @@ async function readAccount(db: DB, user: Identity, range: ReturnType<typeof dash
     if (!owned.length) return { ...empty, status: "empty" };
     const currency = settings.data?.currency || "EUR";
     const ownedIds = owned.map(s => s.id);
-    const allGroups = readStoreGroups(metadata, ownedIds);
-    // Same 72-hour, non-test, non-cancelled order window as the dashboard.
-    // "Este mês" and "30 dias" also keep stores with valid orders inside that period.
-    // A brand is active if any connected source sells. Keep its history together.
-    const span = zonedRangeUtc(range, zone);
-    const [activity, sold] = await Promise.all([
-      getDashboardStoreActivity(db, user.id, ownedIds, now),
-      periodSales.has(period) ? getStoresWithOrders(db, user.id, ownedIds, span.startUtc, span.endUtc, now) : new Set<string>(),
-    ]);
-    const active = new Set(owned.filter(s => (s.status === "active" || s.status === "error") &&
-      (activity.get(s.id) === "active" || sold.has(s.id))).map(s => reportingStoreId(s.id, allGroups)));
-    if (!active.size) return { ...empty, status: "inactive" };
-    const stores = owned.filter(s => active.has(reportingStoreId(s.id, allGroups)));
-    const groups = allGroups.filter(g => active.has(g.id));
+    // The amounts cover every owned store, exactly like the dashboard totals.
+    // Recent sales only decide whether a store with nothing in the period is listed.
+    const stores = owned;
+    const groups = readStoreGroups(metadata, ownedIds);
+    const activity = await getDashboardStoreActivity(db, user.id, ownedIds, now);
+    const selling = new Set(owned.filter(s => (s.status === "active" || s.status === "error") &&
+      activity.get(s.id) === "active").map(s => reportingStoreId(s.id, groups)));
     const shares = stores.map(s => ({ id: s.id, ...readStoreParticipation(metadata, reportingStoreId(s.id, groups)) }));
     const [rateList, toEuro] = await Promise.all([
       Promise.all(stores.map(async s => {
@@ -73,13 +66,15 @@ async function readAccount(db: DB, user: Identity, range: ReturnType<typeof dash
     });
     const labels = new Map(groupReportingStores(stores, groups).map(s => [s.id, clean(s.shop_name) || clean(s.shop_domain.split(".")[0])]));
     const overview = report.overview!;
-    const lines = overview.stores.map(s => ({ name: labels.get(s.storeId) || "Loja",
+    const listed = overview.stores.filter(s => selling.has(s.storeId) || moved(figures(s.total, toEuro)));
+    if (!listed.length) return { ...empty, status: "inactive" };
+    const lines = listed.map(s => ({ name: labels.get(s.storeId) || "Loja",
       share: s.percentage, ads: s.adSpendPercentage, ...figures(s.total, toEuro), personal: figures(s.current, toEuro) }))
       .sort((a, b) => b.revenue - a.revenue || b.profit - a.profit || a.name.localeCompare(b.name, "pt"));
     const sources = stores.map(s => ({
       domain: s.shop_domain.trim().toLowerCase() || s.id, sourceId: s.id,
       synced: Date.parse(s.last_synced_at || "") || 0, values: figures(report.sourceTotals!.get(s.id)!, toEuro),
-    }));
+    })).filter(source => moved(source.values));
     return { name, stores: lines, sources, figures: figures(overview.total, toEuro), personal: figures(overview.current, toEuro), status: "ok",
       fallback: report.salesUnavailable.length > 0, pendingAds: report.googleEstimatedAmount > 0 || overview.stores.some(s => s.googleEstimatedAmount > 0),
       estimates: report.estimatedCosts || Number(report.comparison.current.paymentOrdersEstimated) > 0 };

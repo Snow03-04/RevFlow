@@ -88,7 +88,7 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
       <div>
         <span className={s.kicker}><ShieldCheck size={14} /> Administração</span>
         <h1>Faturação por conta</h1>
-        <p className={s.scope}>100% da faturação e do lucro das lojas ativas</p>
+        <p className={s.scope}>100% da faturação e do lucro de todas as lojas</p>
       </div>
       <div className={s.controls}>
         <div className={s.periods} role="group" aria-label="Período">
@@ -144,11 +144,11 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
                 <th scope="row"><button id={"account-"+row.position} disabled={!row.stores.length} type="button"
                   aria-expanded={row.stores.length ? expanded : undefined} onClick={()=>setOpened(expanded?null:row.position)}>
                   <span className={s.avatar} aria-hidden="true">{row.name.slice(0,1).toLocaleUpperCase("pt")}</span>
-                  <span className={s.identity}><b>{row.name}</b>{row.figures && <small>{row.stores.length} {row.stores.length===1?"loja ativa":"lojas ativas"}</small>}</span>
+                  <span className={s.identity}><b>{row.name}</b>{row.figures && <small>{row.stores.length} {row.stores.length===1?"loja":"lojas"}</small>}</span>
                   {row.stores.length > 0 && <ChevronDown size={14}/>}
                 </button></th>
                 {row.figures ? <Numbers values={row.figures} personal={expanded ? row.personal : null} hidden={hidden} peak={accounts[0]?.figures?.revenue}/> :
-                  <td colSpan={6} className={s.noData}>{row.status==="empty"?"Sem lojas ligadas":row.status==="inactive"?"Sem lojas ativas":"Dados indisponíveis"}</td>}
+                  <td colSpan={6} className={s.noData}>{row.status==="empty"?"Sem lojas ligadas":row.status==="inactive"?"Sem movimento neste período":"Dados indisponíveis"}</td>}
               </tr>
               {expanded && row.stores.map((store, i) => <tr key={i} className={s.storeRow}>
                 <td/><th scope="row">{store.name}<small>{store.share}% da receita / {store.ads}% dos anúncios</small></th>
@@ -161,7 +161,7 @@ export function RankingView({ data, busy, onPeriod, onRefresh }: {
           </tbody>
         </table>
       </div>
-      <div className={s.footer}><Info size={15}/><p>Entram as lojas com encomendas válidas nas últimas 72 horas e, em «Este mês» e «30 dias», também as que venderam nesse período. Cada loja conta a 100% na classificação das contas e uma única vez nos totais gerais. Abre a seta para ver a parte pessoal. O lucro pode incluir custos estimados.</p></div>
+      <div className={s.footer}><Info size={15}/><p>Contam todas as lojas, como na Dashboard. As que não têm movimento no período nem vendas nas últimas 72 horas não aparecem na lista. Cada loja conta a 100% na classificação das contas e uma única vez nos totais gerais. Abre a seta para ver a parte pessoal. O lucro pode incluir custos estimados.</p></div>
     </section>
   </main>;
 }

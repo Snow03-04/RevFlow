@@ -126,12 +126,13 @@ test('a shared Shopify source is counted only once across accounts, even when gr
   assert.doesNotMatch(JSON.stringify(result),/myshopify|sourceId|domain|synced/);
 });
 
-test('inactive shops do not enter rankings or payloads and recent cancelled or test orders do not count',async()=>{
+test('a store with no movement in the period and no valid recent order stays out of rankings and payloads',async()=>{
   const db=fixture();
   const old = new Date(Date.now()-75*3600000).toISOString();
   const row = db.tables.orders[1];
   db.tables.orders.push({...row,test:true},{...row,cancelled_at:new Date().toISOString()},{...row,user_id:'outsider'});
   row.processed_at=old;
+  db.tables.daily_metrics.splice(2,1);
   db.tables.shopify_connections[2].shop_name='Never display';
   const result=await readRanking(db,'last7');
   assert.doesNotMatch(JSON.stringify(result),/Never display/);
@@ -140,31 +141,32 @@ test('inactive shops do not enter rankings or payloads and recent cancelled or t
   assert.equal(inactive.place,null);
   assert.equal(inactive.figures,null);
   assert.equal(result.totals.revenue,100);
+  // A valid order in the last 72 hours lists the store, even with nothing in the period yet.
+  row.processed_at=new Date(Date.now()-3600000).toISOString();
+  const listed=(await readRanking(db,'today')).accounts.find(r=>r.name==='second');
+  assert.equal(listed.status,'ok');
+  assert.equal(listed.stores.length,1);
+  assert.equal(listed.figures.profit,0);
 });
 
-test('month and 30-day views keep stores that sold in the period; shorter views keep the 72-hour rule',async()=>{
-  const hours=h=>new Date(Date.now()-h*3600000).toISOString();
-  const quiet=async(processed_at,period,extra={})=>{
-    const db=fixture();
-    Object.assign(db.tables.orders[1],{processed_at},extra);
-    return (await readRanking(db,period)).accounts.find(r=>r.name==='second');
-  };
-  // 20 days ago: always inside "30 dias", never inside the 72-hour window.
-  const twenty=hours(20*24);
-  assert.equal((await quiet(twenty,'last30')).status,'ok');
-  assert.equal((await quiet(twenty,'last30')).stores[0].name,'c');
-  for (const period of ['today','yesterday','last7']) assert.equal((await quiet(twenty,period)).status,'inactive');
-  // 40 days ago is outside both periods; test or cancelled orders never count.
-  for (const period of ['month','last30']) {
-    assert.equal((await quiet(hours(40*24),period)).status,'inactive');
-    assert.equal((await quiet(twenty,period,{test:true})).status,'inactive');
-    assert.equal((await quiet(twenty,period,{cancelled_at:hours(1)})).status,'inactive');
+test('every store counts in every period, so a dispute won without recent sales reaches the profit',async()=>{
+  const db=fixture();
+  db.tables.orders[1].processed_at=new Date(Date.now()-20*24*3600000).toISOString();
+  db.tables.daily_metrics[2]={...metric('second','c',0,0),orders_count:0,supplier_orders_unpriced:0,payment_adjustment:214.82,profit:214.82};
+  for (const period of ['today','last7','month','last30']) {
+    const result=await readRanking(db,period);
+    const account=result.accounts.find(r=>r.name==='second');
+    assert.equal(account.status,'ok',period);
+    assert.equal(account.stores[0].name,'c');
+    assert.equal(account.figures.revenue,0);
+    assert.equal(account.figures.profit,214.82);
+    assert.equal(account.place,null);
+    assert.equal(result.totals.profit,284.82);
   }
-  // First minute of this month (Lisbon): inside "Este mês" even after the 72 hours.
-  const start=require('../src/lib/date.ts').zonedDayStartUtc(dashboardRanges('month','Europe/Lisbon').current.from,'Europe/Lisbon');
-  const firstMinute=new Date(start.getTime()+60000).toISOString();
-  assert.equal((await quiet(firstMinute,'month')).status,'ok');
-  if (Date.now()-start.getTime()>73*3600000) assert.equal((await quiet(firstMinute,'today')).status,'inactive');
+  // Ad spend with no sales, and a store that is no longer connected, count as well.
+  db.tables.daily_metrics[2]={...metric('second','c',0,15.53),orders_count:0,supplier_orders_unpriced:0};
+  db.tables.shopify_connections[2].status='revoked';
+  assert.equal((await readRanking(db,'today')).accounts.find(r=>r.name==='second').figures.profit,-15.53);
 });
 
 test('failed reads remain unavailable, pagination covers the entire directory, and ties use profit',async()=>{
